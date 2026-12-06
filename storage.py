@@ -124,6 +124,13 @@ class Storage:
         disabled = set(self._disabled_markets())
         return [m for m in config.EBAY_MARKETS if m not in disabled]
 
+    def disabled_sources(self) -> set:
+        """Fonti spente dall'utente. Vale per i mercati eBay e per le altre fonti (stesso elenco)."""
+        return set(self._disabled_markets())
+
+    def is_enabled(self, source_id: str) -> bool:
+        return source_id not in self.disabled_sources()
+
     def toggle_market(self, market_id: str) -> bool:
         disabled = set(self._disabled_markets())
         if market_id in disabled:

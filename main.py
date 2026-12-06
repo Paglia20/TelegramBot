@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import logging.handlers
 import sys
 
 import httpx
@@ -11,11 +12,28 @@ import telegram_ui
 from dashboard import Dashboard, EventLog
 from monitor import Monitor
 from notifier import Notifier
-from sources.ebay import EbayAuth, EbaySource
+from sources.registry import build_sources
 from storage import Storage
 
-logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+logging.basicConfig(format=LOG_FORMAT, level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def setup_file_log():
+    try:
+        config.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            config.LOG_FILE, maxBytes=config.LOG_FILE_MAX_BYTES, backupCount=config.LOG_FILE_BACKUPS,
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        logging.getLogger("main").warning("Log su file non disponibile: %s", exc)
+        return
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    logging.getLogger().addHandler(handler)
+
+
 log = logging.getLogger("main")
 STOP_TIMEOUT_SECONDS = 20
 EVENTS = EventLog()
@@ -31,14 +49,13 @@ async def on_startup(app: Application):
     )
     app.bot_data["http"] = client
 
-    missing = not (config.EBAY_CLIENT_ID and config.EBAY_CLIENT_SECRET)
-    sources = {}
-    if not missing:
-        auth = EbayAuth(client, config.EBAY_CLIENT_ID, config.EBAY_CLIENT_SECRET)
-        app.bot_data["ebay_auth"] = auth
-        sources = {mid: EbaySource(mid, auth, client) for mid in config.EBAY_MARKETS}
-    else:
-        log.warning("EBAY_CLIENT_ID o EBAY_CLIENT_SECRET mancanti: il bot parte, ma non cerca annunci")
+    built = build_sources(client)
+    sources = built.sources
+    missing = built.ebay_missing_credentials
+    app.bot_data["source_clients"] = built.clients
+    if built.ebay_auth:
+        app.bot_data["ebay_auth"] = built.ebay_auth
+    log.info("Fonti attive: %s", ", ".join(sorted({getattr(s, 'group', '?') for s in sources.values()})) or "nessuna")
 
     notifier = Notifier(app.bot, lambda: telegram_ui.recipients(store))
     monitor = Monitor(store, notifier, sources, missing_credentials=missing)
@@ -77,9 +94,9 @@ async def on_stop(app: Application):
 
 
 async def on_shutdown(app: Application):
-    client = app.bot_data.get("http")
-    if client:
-        await client.aclose()
+    for client in [app.bot_data.get("http"), *app.bot_data.get("source_clients", [])]:
+        if client:
+            await client.aclose()
     app.bot_data["store"].close()
 
 
@@ -95,6 +112,7 @@ def main():
         .post_shutdown(on_shutdown)
         .build()
     )
+    setup_file_log()
     app.bot_data["store"] = Storage(config.DB_PATH)
     telegram_ui.register(app)
     log.info("Bot avviato. eBay: %s. Database: %s", config.EBAY_ENV, config.DB_PATH)

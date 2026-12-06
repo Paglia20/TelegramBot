@@ -128,8 +128,10 @@ def _legacy_id(item: dict) -> Optional[str]:
 class EbaySource(Source):
     quota_group = "ebay"
 
-    def __init__(self, market_id: str, auth: EbayAuth, client: httpx.AsyncClient):
+    def __init__(self, market_id: str, auth: EbayAuth, client: httpx.AsyncClient, group: str = "ebay"):
         self.id = market_id
+        self.group = group
+        self.timeout = config.HTTP_TIMEOUT_SECONDS * (config.EBAY_MAX_PAGES + 2)
         self.name = config.EBAY_MARKETS[market_id]["name"]
         self.country = config.EBAY_MARKETS[market_id]["country"]
         self.auth = auth

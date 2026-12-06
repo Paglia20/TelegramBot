@@ -39,6 +39,12 @@ class CycleStats:
     duplicates: int = 0
     requests: int = 0
     skipped_reason: str = ""
+    quota_requests: int = 0
+
+    def add_requests(self, n: int, has_quota: bool):
+        self.requests += n
+        if has_quota:
+            self.quota_requests += n
 
 
 @dataclass
@@ -50,6 +56,27 @@ class Budget:
     daily_calls: int = field(default=0)
 
 
+def source_group(src) -> str:
+    return getattr(src, "group", None) or "default"
+
+
+def group_settings(group: str):
+    """Intervallo fisso (o None per usare il timer del bot) e quota del gruppo."""
+    if group == "subito":
+        return config.SUBITO_INTERVAL_SECONDS, 1.0
+    info = config.EBAY_GROUPS.get(group)
+    if info:
+        return info.get("interval"), float(info.get("quota_share", 1.0))
+    return None, 1.0
+
+
+def group_name(group: str) -> str:
+    if group == "subito":
+        return "Subito.it"
+    info = config.EBAY_GROUPS.get(group)
+    return info.get("name", group) if info else group
+
+
 class Monitor:
     def __init__(self, store, notifier, sources: dict, missing_credentials: bool = False):
         self.store = store
@@ -59,92 +86,147 @@ class Monitor:
         self.health = {sid: SourceHealth() for sid in sources}
         self.quota_pause_until: dict = {}
         self.last = CycleStats()
+        self.last_by_group: dict = {}
         self._wake = asyncio.Event()
+        self._wakes: dict = {None: self._wake}
         self._last_prune = 0.0
-        self._last_start = 0.0
         self.started_at = time.time()
-        self.next_cycle_at = 0.0
-        self.in_cycle = False
+        self.next_cycle_by_group: dict = {}
+        self._running = 0
         self._stopping = False
+        self._lock = asyncio.Lock()
         self.backlog: list = []
 
+    @property
+    def in_cycle(self) -> bool:
+        return self._running > 0
+
+    @property
+    def next_cycle_at(self) -> float:
+        pending = [t for t in self.next_cycle_by_group.values() if t]
+        return min(pending) if pending else 0.0
+
+    def groups(self) -> list:
+        return list(dict.fromkeys(source_group(s) for s in self.sources.values()))
+
+    def catalog(self) -> list:
+        """Tutte le fonti conosciute, accese e spente, nell'ordine in cui sono state registrate."""
+        return [
+            {"id": s.id, "name": s.name, "country": getattr(s, "country", ""), "group": source_group(s),
+             "quota_group": getattr(s, "quota_group", None)}
+            for s in self.sources.values()
+        ]
+
     def trigger(self):
-        self._wake.set()
+        for event in self._wakes.values():
+            event.set()
 
     def request_stop(self):
         self._stopping = True
-        self._wake.set()
+        self.trigger()
 
     def _halted(self) -> bool:
         return self._stopping or self.store.paused
 
-    def active_sources(self) -> list:
-        return [self.sources[m] for m in self.store.enabled_markets if m in self.sources]
+    def is_paused_by_quota(self, src, now: Optional[float] = None) -> bool:
+        key = getattr(src, "quota_group", None) or src.id
+        return self.quota_pause_until.get(key, 0) > (now or time.time())
 
-    def budget(self) -> Budget:
+    def active_sources(self, group: Optional[str] = None) -> list:
+        disabled = self.store.disabled_sources()
+        return [s for s in self.sources.values()
+                if s.id not in disabled and (group is None or source_group(s) == group)]
+
+    def _make_budget(self, sources: list, requested: int, share: float) -> Budget:
         keywords = self.store.keywords()
-        requested = self.store.interval
         per_group: dict = {}
         total = 0
-        for src in self.active_sources():
+        for src in sources:
             n = src.requests_per_cycle(keywords) if keywords else 0
             total += n
-            if src.quota_group:
+            if getattr(src, "quota_group", None):
                 per_group[src.quota_group] = per_group.get(src.quota_group, 0) + n
         min_interval = 0
-        for group, calls in per_group.items():
-            limit = QUOTA_LIMITS.get(group)
+        for quota, calls in per_group.items():
+            limit = QUOTA_LIMITS.get(quota)
             if limit and calls:
-                min_interval = max(min_interval, math.ceil(calls * 86400 / (limit * config.EBAY_BUDGET_SAFETY)))
+                usable = limit * config.EBAY_BUDGET_SAFETY * share
+                min_interval = max(min_interval, math.ceil(calls * 86400 / usable))
         effective = max(requested, min_interval, config.MIN_INTERVAL_SECONDS)
         return Budget(total, min_interval, requested, effective, total * 86400 // max(effective, 1))
 
+    def budget(self) -> Budget:
+        """Riepilogo delle fonti con quota (eBay), come se fossero un gruppo unico."""
+        quota_sources = [s for s in self.active_sources() if getattr(s, "quota_group", None)]
+        return self._make_budget(quota_sources, self.store.interval, 1.0)
+
+    def group_budget(self, group: str) -> Budget:
+        fixed, share = group_settings(group)
+        requested = fixed if fixed else self.store.interval
+        return self._make_budget(self.active_sources(group), requested, share)
+
     async def run_forever(self):
-        log.info("Monitor avviato")
+        log.info("Monitor avviato: gruppi %s", ", ".join(self.groups()) or "nessuno")
+        tasks = [asyncio.create_task(self._group_loop(g), name=f"gruppo-{g}") for g in self.groups()]
+        if not tasks:
+            tasks = [asyncio.create_task(self._group_loop(None), name="gruppo-vuoto")]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for t in tasks:
+                t.cancel()
+        log.info("Monitor fermato")
+
+    async def _group_loop(self, group: Optional[str]):
+        wake = self._wakes.setdefault(group, asyncio.Event())
+        last_start = 0.0
         while not self._stopping:
-            gap = self._last_start + MIN_GAP_BETWEEN_CYCLES - time.monotonic()
+            gap = last_start + MIN_GAP_BETWEEN_CYCLES - time.monotonic()
             if gap > 0:
                 await asyncio.sleep(gap)
-            self._last_start = time.monotonic()
-            self.next_cycle_at = 0.0
+            last_start = time.monotonic()
+            self.next_cycle_by_group[group] = 0.0
             if self._stopping:
                 break
             try:
-                await self.run_cycle()
+                await self.run_cycle(group)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("Errore inatteso nel ciclo")
-            elapsed = time.monotonic() - self._last_start
-            wait = max(1.0, self.budget().effective + random.uniform(0, config.CYCLE_JITTER_SECONDS) - elapsed)
-            self.next_cycle_at = time.time() + wait
+                log.exception("Errore inatteso nel ciclo del gruppo %s", group)
+            elapsed = time.monotonic() - last_start
+            interval = self.group_budget(group).effective if group else self.budget().effective
+            wait = max(1.0, interval + random.uniform(0, config.CYCLE_JITTER_SECONDS) - elapsed)
+            self.next_cycle_by_group[group] = time.time() + wait
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=wait)
+                await asyncio.wait_for(wake.wait(), timeout=wait)
             except asyncio.TimeoutError:
                 pass
-            self._wake.clear()
-        log.info("Monitor fermato")
+            wake.clear()
 
-    async def run_cycle(self) -> CycleStats:
+    async def run_cycle(self, group: Optional[str] = None) -> CycleStats:
         stats = CycleStats(started_at=time.time())
         self.last = stats
+        self.last_by_group[group] = stats
         t0 = time.monotonic()
-        self.in_cycle = True
+        self._running += 1
         try:
-            await self._cycle(stats)
+            await self._cycle(stats, group)
         finally:
-            self.in_cycle = False
+            self._running -= 1
             stats.duration = time.monotonic() - t0
+            if group and not stats.skipped_reason:
+                log.info("Gruppo %s: ciclo in %.1f s", group, stats.duration)
         return stats
 
-    async def _cycle(self, stats: CycleStats):
+    async def _cycle(self, stats: CycleStats, group: Optional[str] = None):
         if self._stopping:
             stats.skipped_reason = "spegnimento in corso"
             return
         if self.store.paused:
             stats.skipped_reason = "in pausa"
             return
-        if self.missing_credentials:
+        if self.missing_credentials and not self.sources:
             stats.skipped_reason = "credenziali eBay mancanti nel file .env"
             return
         keywords = self.store.keywords()
@@ -153,26 +235,27 @@ class Monitor:
             return
         now = time.time()
         ready = []
-        for src in self.active_sources():
-            if self.quota_pause_until.get(src.quota_group, 0) > now:
+        for src in self.active_sources(group):
+            if self.is_paused_by_quota(src, now):
                 continue
             if self.health[src.id].next_try > now:
                 continue
             ready.append(src)
         if not ready:
-            stats.skipped_reason = "nessun mercato disponibile in questo momento"
+            stats.skipped_reason = "nessuna fonte disponibile in questo momento"
             return
 
-        results = await asyncio.gather(*(self._fetch(src, keywords) for src in ready))
+        results = await asyncio.gather(*(self._fetch(src, keywords, stats) for src in ready))
         listings = [item for batch in results for item in batch]
         stats.fetched = len(listings)
-        self.store.add_api_calls(stats.requests)
+        self.store.add_api_calls(stats.quota_requests)
         if self._halted():
             stats.skipped_reason = "messo in pausa durante il controllo: nessuna notifica inviata"
             log.info("Pausa arrivata durante il controllo: %d annunci letti non notificati", stats.fetched)
             return
 
-        matches = await self._process(listings, keywords, stats)
+        async with self._lock:
+            matches = await self._process(listings, keywords, stats)
         for src in ready:
             health = self.health[src.id]
             if health.failures == 0 and health.last_ok >= stats.started_at:
@@ -184,24 +267,25 @@ class Monitor:
             if removed:
                 log.info("Storico: rimossi %d annunci vecchi", removed)
         log.info(
-            "Ciclo: %d mercati, %d annunci letti, %d riscontri, %d notificati, %d doppioni, %d chiamate",
+            "Ciclo: %d fonti, %d annunci letti, %d riscontri, %d notificati, %d doppioni, %d chiamate",
             len(ready), stats.fetched, stats.matched, stats.notified, stats.duplicates, stats.requests,
         )
 
-    async def _fetch(self, src: Source, keywords: list) -> list:
+    async def _fetch(self, src: Source, keywords: list, stats: CycleStats) -> list:
         health = self.health[src.id]
-        timeout = config.HTTP_TIMEOUT_SECONDS * (config.EBAY_MAX_PAGES + 2)
+        timeout = getattr(src, "timeout", None) or config.HTTP_TIMEOUT_SECONDS * (config.EBAY_MAX_PAGES + 2)
+        has_quota = bool(getattr(src, "quota_group", None))
         try:
             result = await asyncio.wait_for(src.fetch(keywords), timeout=timeout)
         except QuotaExceeded as exc:
-            self.last.requests += src.requests_per_cycle(keywords)
+            stats.add_requests(src.requests_per_cycle(keywords), has_quota)
             await self._on_quota(src, exc)
             return []
         except Exception as exc:
-            self.last.requests += src.requests_per_cycle(keywords)
+            stats.add_requests(src.requests_per_cycle(keywords), has_quota)
             await self._on_failure(src, exc)
             return []
-        self.last.requests += result.requests
+        stats.add_requests(result.requests, has_quota)
         if health.alerted:
             await self.notifier.alert(f"{src.name} di nuovo raggiungibile.")
         self.health[src.id] = SourceHealth(last_ok=time.time(), last_requests=result.requests)
@@ -211,7 +295,8 @@ class Monitor:
         health = self.health[src.id]
         health.failures += 1
         health.last_error = f"{type(exc).__name__}: {exc}"[:300]
-        backoff = min(self.budget().effective * 2 ** (health.failures - 1), config.MAX_BACKOFF_SECONDS)
+        base = self.group_budget(source_group(src)).effective
+        backoff = min(base * 2 ** (health.failures - 1), config.MAX_BACKOFF_SECONDS)
         health.next_try = time.time() + backoff
         log.warning("%s fallito (%d di fila), riprovo tra %d s: %s", src.name, health.failures, backoff, health.last_error)
         if health.failures >= config.FAILURES_BEFORE_ALERT and not health.alerted:
@@ -220,14 +305,17 @@ class Monitor:
 
     async def _on_quota(self, src: Source, exc: QuotaExceeded):
         pause = exc.retry_after if exc.retry_after > 0 else 3600
-        group = src.quota_group or src.id
+        group = getattr(src, "quota_group", None) or src.id
         already = self.quota_pause_until.get(group, 0) > time.time()
         self.quota_pause_until[group] = time.time() + pause
-        log.warning("Quota %s esaurita, pausa di %d s", group, pause)
+        log.warning("%s: limite raggiunto o accesso bloccato, pausa di %d s (%s)", group, pause, exc)
         if not already:
-            await self.notifier.alert(
-                f"Limite giornaliero di chiamate {group} raggiunto. Riprendo tra circa {int(pause // 60)} minuti."
-            )
+            if getattr(src, "quota_group", None):
+                text = f"Limite giornaliero di chiamate {group} raggiunto. Riprendo tra circa {int(pause // 60)} minuti."
+            else:
+                text = (f"{src.name} ha rifiutato le richieste ({exc}). Mi fermo su questa fonte per circa "
+                        f"{int(pause // 60)} minuti, senza insistere.")
+            await self.notifier.alert(text)
 
     async def _process(self, listings: list, keywords: list, stats: CycleStats):
         matcher = Matcher(keywords, [term for _, term in self.store.excludes()])

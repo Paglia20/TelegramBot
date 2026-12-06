@@ -316,10 +316,10 @@ class Dashboard:
     async def _market(self, request: Request) -> Response:
         data = await self._json(request)
         market = request.path_params["market_id"]
-        if market not in config.EBAY_MARKETS:
-            raise ApiError(404, "mercato sconosciuto")
+        if market not in self.monitor.sources:
+            raise ApiError(404, "fonte sconosciuta")
         wanted = bool(data.get("enabled"))
-        if (market in self.store.enabled_markets) != wanted:
+        if self.store.is_enabled(market) != wanted:
             self.store.toggle_market(market)
             self.monitor.trigger()
         return JSONResponse({"ok": True})
@@ -349,7 +349,7 @@ class Dashboard:
         today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         budget = monitor.budget()
         last = monitor.last
-        enabled = set(store.enabled_markets)
+        disabled = store.disabled_sources()
 
         quota = await self._quota_info()
         local_used = store.api_calls_today()
@@ -376,13 +376,12 @@ class Dashboard:
             )
 
         markets = []
-        for mid, info in config.EBAY_MARKETS.items():
+        for info in monitor.catalog():
+            mid = info["id"]
             h = monitor.health.get(mid)
-            if mid not in enabled:
+            if mid in disabled:
                 state = "disabled"
-            elif monitor.missing_credentials:
-                state = "unavailable"
-            elif monitor.quota_pause_until.get("ebay", 0) > now:
+            elif monitor.is_paused_by_quota(monitor.sources[mid], now):
                 state = "quota"
             elif h is None or (h.failures == 0 and not h.last_ok):
                 state = "waiting"
@@ -391,14 +390,14 @@ class Dashboard:
             else:
                 state = "ok"
             markets.append({
-                "id": mid, "name": info["name"], "country": info["country"], "enabled": mid in enabled,
+                "id": mid, "name": info["name"], "country": info["country"], "enabled": mid not in disabled,
                 "state": state, "failures": h.failures if h else 0, "last_ok": (h.last_ok or None) if h else None,
                 "last_error": h.last_error if h else "", "last_requests": h.last_requests if h else 0,
                 "last_matches": h.last_matches if h else 0, "next_try": (h.next_try or None) if h and h.failures else None,
             })
 
         counts = store.keyword_counts()
-        names = {mid: info["name"] for mid, info in config.EBAY_MARKETS.items()}
+        names = {info["id"]: info["name"] for info in monitor.catalog()}
         recent = store.recent_notified(20)
         for r in recent:
             r["source_name"] = names.get(r["source"], r["source"])

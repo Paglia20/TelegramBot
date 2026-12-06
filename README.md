@@ -23,3 +23,15 @@ eBay concede 5000 ricerche al giorno. Ogni ciclo fa una ricerca per mercato (le 
 Tutto in cima a `config.py`: cosa fare quando un annuncio cambia prezzo (`ON_LISTING_CHANGE`), la deduplicazione tra mercati, quante foto mandare, se cercare solo oggetti che si trovano nel paese del mercato (`EBAY_ONLY_LOCAL_ITEMS`).
 
 Parole, esclusioni, timer e storico stanno in `monitor.db`. Il programma non ti manda mai annunci vecchi: per ogni parola notifica solo quelli pubblicati dopo che l'hai aggiunta, con un margine di 15 minuti.
+
+## Subito.it
+
+Oltre a eBay il monitor controlla Subito.it ogni 60 secondi, con le stesse parole. Non scarica le pagine: usa l'endpoint JSON del sito e, tra un controllo e l'altro, chiede solo "ci sono novità?" (poche decine di byte). Se Subito risponde 403 o 429 il monitor si ferma su Subito per un'ora e ti avvisa. Subito si accende e si spegne da /mercati come i mercati eBay. Impostazioni in `config.py` (sezione `SUBITO_`). Prova a mano: `python check_subito.py "ferrari f40"`.
+
+I mercati eBay sono divisi in due gruppi con ritmi diversi (`EBAY_GROUPS` in `config.py`): i veloci usano l'80% della quota, i lenti il 20%.
+
+## Log e test
+
+I log finiscono anche in `logs/monitor.log` (massimo 5 file da 2 MB). Per i test: `pip install -r requirements-dev.txt` e poi `python -m pytest -q`.
+
+Documenti di progetto in `docs/`.

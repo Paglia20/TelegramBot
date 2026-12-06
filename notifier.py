@@ -29,7 +29,8 @@ def format_listing(item: Listing, keyword: str, old_price: Optional[float] = Non
         f"Titolo: {e(item.title)}\n"
         f"Prezzo: {price}\n"
         f"Sito: {e(site)}\n"
-        f"Link: {e(item.url)}"
+        + (f"Luogo: {e(item.location)}\n" if item.location else "")
+        + f"Link: {e(item.url)}"
     )
 
 

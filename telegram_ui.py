@@ -26,7 +26,7 @@ COMMANDS = [
     BotCommand("escludi", "Aggiungi parole da escludere"),
     BotCommand("includi", "Togli una parola dalle esclusioni"),
     BotCommand("timer", "Imposta la frequenza di controllo in secondi"),
-    BotCommand("mercati", "Attiva o disattiva i mercati eBay"),
+    BotCommand("mercati", "Attiva o disattiva le fonti (Subito, mercati eBay)"),
     BotCommand("stato", "Stato del monitor e consumo quota eBay"),
     BotCommand("dashboard", "Link alla dashboard"),
     BotCommand("revoca_dashboard", "Scollega tutti i browser dalla dashboard"),
@@ -84,17 +84,19 @@ def view_main(ctx):
     budget = _monitor(ctx).budget()
     state = "in pausa" if store.paused else "attivo"
     text = (
-        f"<b>Monitor annunci eBay{' (SANDBOX, dati finti)' if config.EBAY_SANDBOX else ''}</b>\n\n"
+        f"<b>Monitor annunci{' (eBay SANDBOX, dati finti)' if config.EBAY_SANDBOX else ''}</b>\n\n"
         f"Stato: {state}\n"
         f"Parole monitorate: {len(store.keywords())}\n"
         f"Parole escluse: {len(store.excludes())}\n"
-        f"Mercati attivi: {len(store.enabled_markets)} di {len(config.EBAY_MARKETS)}\n"
+        f"Fonti attive: {_enabled_count(ctx)} di {len(_monitor(ctx).catalog())}\n"
         f"Persone collegate: {1 + len(store.users())}\n"
-        f"Controllo ogni: {_fmt_seconds(budget.effective)}"
+        f"Controllo eBay ogni: {_fmt_seconds(budget.effective)}"
+        + (f"\nControllo Subito ogni: {_fmt_seconds(config.SUBITO_INTERVAL_SECONDS)}"
+           if "subito" in _monitor(ctx).sources else "")
     )
     kb = [
         [BTN("Parole monitorate", callback_data="k"), BTN("Parole escluse", callback_data="e")],
-        [BTN("Timer", callback_data="t"), BTN("Mercati", callback_data="mk")],
+        [BTN("Timer", callback_data="t"), BTN("Fonti", callback_data="mk")],
         [BTN("Stato", callback_data="s"), BTN("Riprendi" if store.paused else "Pausa", callback_data="p")],
         [BTN("Dashboard", callback_data="db")],
     ]
@@ -151,13 +153,17 @@ def view_timer(ctx):
     return text, InlineKeyboardMarkup(kb)
 
 
+def _enabled_count(ctx) -> int:
+    disabled = _store(ctx).disabled_sources()
+    return sum(1 for s in _monitor(ctx).catalog() if s["id"] not in disabled)
+
+
 def view_markets(ctx):
-    store = _store(ctx)
-    enabled = set(store.enabled_markets)
-    text = "<b>Mercati eBay</b>\n\nTocca un mercato per attivarlo o disattivarlo."
+    disabled = _store(ctx).disabled_sources()
+    text = "<b>Fonti</b>\n\nTocca una fonte per attivarla o disattivarla."
     kb = [
-        [BTN(f"[{'x' if mid in enabled else ' '}] {info['name']}", callback_data=f"mt:{mid}")]
-        for mid, info in config.EBAY_MARKETS.items()
+        [BTN(f"[{' ' if s['id'] in disabled else 'x'}] {s['name']}", callback_data=f"mt:{s['id']}")]
+        for s in _monitor(ctx).catalog()
     ]
     kb.append(BACK)
     return text, InlineKeyboardMarkup(kb)
@@ -186,12 +192,16 @@ async def view_status(ctx):
         if rate:
             reset = rate["reset"].astimezone().strftime("%d/%m %H:%M") if rate["reset"] else "?"
             lines.append(f"Quota eBay reale: {rate['remaining']} rimaste su {rate['limit']}, azzeramento {reset}")
-    lines.append("\n<b>Mercati</b>")
-    enabled = set(store.enabled_markets)
-    for mid, info in config.EBAY_MARKETS.items():
+    lines.append("\n<b>Fonti</b>")
+    disabled = store.disabled_sources()
+    for info in monitor.catalog():
+        mid = info["id"]
+        src = monitor.sources[mid]
         h = monitor.health.get(mid)
-        if mid not in enabled:
+        if mid in disabled:
             state = "disattivato"
+        elif monitor.is_paused_by_quota(src):
+            state = "in pausa (limite o blocco del sito)"
         elif h is None or (h.failures == 0 and not h.last_ok):
             state = "in attesa del primo controllo"
         elif h.failures == 0:
@@ -490,7 +500,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             except Exception:
                 pass
     elif data.startswith("mt:"):
-        if data[3:] in config.EBAY_MARKETS:
+        if data[3:] in _monitor(ctx).sources:
             store.toggle_market(data[3:])
             _monitor(ctx).trigger()
         await _show(update, ctx, view_markets, edit=True)

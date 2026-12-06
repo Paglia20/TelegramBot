@@ -33,6 +33,38 @@ EBAY_MARKETS = {
     "EBAY_SG": {"name": "eBay Singapore", "country": "SG"},
 }
 
+# Gruppi di fonti: ogni gruppo ha il suo ritmo. I mercati eBay sono divisi in due gruppi
+# che si spartiscono la quota giornaliera (quota_share). Un mercato non elencato finisce
+# nel gruppo lento. Il timer impostato dal bot (/timer) vale per i gruppi senza "interval".
+EBAY_GROUPS = {
+    "ebay_fast": {
+        "name": "eBay veloci",
+        "markets": ["EBAY_IT", "EBAY_DE", "EBAY_FR", "EBAY_ES", "EBAY_AT", "EBAY_BE", "EBAY_NL", "EBAY_CH", "EBAY_GB"],
+        "quota_share": 0.8,
+    },
+    "ebay_slow": {
+        "name": "eBay lenti",
+        "markets": ["EBAY_IE", "EBAY_PL", "EBAY_US", "EBAY_CA", "EBAY_AU", "EBAY_HK", "EBAY_SG"],
+        "quota_share": 0.2,
+    },
+}
+
+# Subito.it: endpoint JSON usato dal sito (vedi docs/fase-4-fonti.md).
+SUBITO_ENABLED = True
+SUBITO_INTERVAL_SECONDS = 60
+SUBITO_PAGE_SIZE = 10
+SUBITO_MAX_PAGE_SIZE = 50
+SUBITO_FULL_REFRESH_SECONDS = 900
+SUBITO_MAX_PARALLEL = 2
+SUBITO_TITLE_ONLY = True
+SUBITO_BLOCK_PAUSE_SECONDS = 3600
+SUBITO_USER_AGENT = "annunci-monitor/2.0 (uso personale)"
+SUBITO_IMAGE_RULE = "gallery-desktop-2x-auto"
+
+LOG_FILE = BASE_DIR / "logs" / "monitor.log"
+LOG_FILE_MAX_BYTES = 2_000_000
+LOG_FILE_BACKUPS = 5
+
 DEFAULT_INTERVAL_SECONDS = 120
 MIN_INTERVAL_SECONDS = 30
 MAX_INTERVAL_SECONDS = 3600

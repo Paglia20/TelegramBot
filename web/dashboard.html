@@ -288,7 +288,7 @@ a:hover { text-decoration: underline; }
   <div class="columns">
     <div class="stack">
       <section class="card">
-        <div class="card-head"><h2>Mercati</h2><span class="count" id="m-count"></span></div>
+        <div class="card-head"><h2>Fonti</h2><span class="count" id="m-count"></span></div>
         <div class="card-body"><ul class="rows" id="markets"></ul></div>
       </section>
       <section class="card">
@@ -446,8 +446,8 @@ a:hover { text-decoration: underline; }
     if (!on.length) return ['warning', 'Nessun mercato attivo'];
     if (!s.keywords.length) return ['warning', 'Nessuna parola da monitorare'];
     const bad = on.filter(m => m.state === 'error').length;
-    if (bad === on.length) return ['critical', 'Tutti i mercati in errore'];
-    if (bad) return ['warning', `Attivo, ${bad} ${bad === 1 ? 'mercato' : 'mercati'} in errore`];
+    if (bad === on.length) return ['critical', 'Tutte le fonti in errore'];
+    if (bad) return ['warning', `Attivo, ${bad} ${bad === 1 ? 'fonte' : 'fonti'} in errore`];
     return ['good', 'Attivo'];
   }
   function setPill(node, tone, text, icon) {

@@ -15,9 +15,21 @@ class QuotaExceeded(SourceError):
 
 
 class Source(ABC):
+    """Interfaccia comune di tutte le fonti.
+
+    id: identificativo unico ("EBAY_IT", "subito").
+    name: nome mostrato all'utente.
+    group: le fonti dello stesso gruppo vengono interrogate insieme, con lo stesso ritmo.
+    quota_group: le fonti che condividono una quota giornaliera ("ebay"), oppure None.
+    country: paese, per la dashboard.
+    timeout: tempo massimo per un fetch completo, in secondi.
+    """
     id: str
     name: str
+    group: str = "default"
     quota_group: Optional[str] = None
+    country: str = ""
+    timeout: float = 50.0
 
     @abstractmethod
     def requests_per_cycle(self, keywords: list) -> int:

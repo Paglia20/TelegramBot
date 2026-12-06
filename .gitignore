@@ -5,3 +5,7 @@ __pycache__/
 monitor*.db
 monitor*.db-wal
 monitor*.db-shm
+
+# log del monitor
+logs/
+.DS_Store

@@ -20,6 +20,7 @@ class Listing:
     origin_name: str = ""
     location_country: str = ""
     created_at: Optional[datetime] = None
+    location: str = ""
 
     @property
     def price_text(self) -> str:

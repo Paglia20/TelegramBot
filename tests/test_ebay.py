@@ -176,6 +176,10 @@ class AdaptivePagingTest(unittest.IsolatedAsyncioTestCase):
         return httpx.Response(200, json={"itemSummaries": ordered[offset:offset + limit]})
 
     async def cycle(self, new_items):
+        # Le date degli annunci finti hanno la precisione del millesimo di secondo. Su un computer
+        # veloce il ciclo precedente finisce nello stesso millesimo in cui creiamo gli annunci nuovi,
+        # che sembrerebbero quindi "non più recenti" dell'ultimo controllo. Aspettiamo prima di crearli.
+        await asyncio.sleep(0.01)
         self.add(new_items)
         self.limits.clear()
         await asyncio.sleep(0.01)
