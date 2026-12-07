@@ -2,7 +2,6 @@
 
 Bot personale che controlla gli annunci su eBay, Subito.it e altri siti di annunci europei, cerca le parole che scegli tu e ti avvisa su Telegram quando esce un annuncio nuovo o quando un prezzo scende. Si gestisce da Telegram (anche dal telefono) e da una dashboard nel browser.
 
-Progetto didattico per uso personale.
 
 ## Indice
 
