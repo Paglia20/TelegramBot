@@ -439,11 +439,13 @@ a:hover { text-decoration: underline; }
   }
 
   function overall(s) {
-    if (s.missing_credentials) return ['serious', 'Credenziali eBay mancanti'];
+    if (s.missing_credentials && !s.markets.length) return ['serious', 'Credenziali eBay mancanti'];
+    if (s.outbox && s.outbox.pending && s.outbox.oldest && s.now - s.outbox.oldest > 600)
+      return ['critical', `Telegram non riceve le notifiche (${s.outbox.pending} in coda)`];
     if (s.paused) return ['warning', 'In pausa', 'pause'];
     if (s.quota.paused_until && s.quota.paused_until > s.now) return ['serious', 'Quota eBay esaurita'];
     const on = s.markets.filter(m => m.enabled);
-    if (!on.length) return ['warning', 'Nessun mercato attivo'];
+    if (!on.length) return ['warning', 'Nessuna fonte attiva'];
     if (!s.keywords.length) return ['warning', 'Nessuna parola da monitorare'];
     const bad = on.filter(m => m.state === 'error').length;
     if (bad === on.length) return ['critical', 'Tutte le fonti in errore'];

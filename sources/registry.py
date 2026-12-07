@@ -11,7 +11,7 @@ from typing import Optional
 import httpx
 
 import config
-from sources import subito
+from sources import gumtree, kleinanzeigen, marktplaats, olx, subito
 from sources.ebay import EbayAuth, EbaySource
 
 log = logging.getLogger(__name__)
@@ -47,7 +47,8 @@ def build_sources(ebay_client: httpx.AsyncClient) -> BuiltSources:
     built.ebay_missing_credentials = auth is None
     for src in ebay_sources:
         built.sources[src.id] = src
-    for src in subito.create():
-        built.sources[src.id] = src
-        built.clients.append(src.client)
+    for module in (subito, marktplaats, olx, kleinanzeigen, gumtree):
+        for src in module.create():
+            built.sources[src.id] = src
+            built.clients.append(src.client)
     return built

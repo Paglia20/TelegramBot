@@ -61,6 +61,26 @@ SUBITO_BLOCK_PAUSE_SECONDS = 3600
 SUBITO_USER_AGENT = "annunci-monitor/2.0 (uso personale)"
 SUBITO_IMAGE_RULE = "gallery-desktop-2x-auto"
 
+# Altre fonti. Ognuna è un gruppo con il suo ritmo (secondi).
+MONITOR_USER_AGENT = "annunci-monitor/2.0 (uso personale)"
+MARKTPLAATS_SITES = ["marktplaats", "2dehands"]
+MARKTPLAATS_PAGE_SIZE = 30
+# OLX.pl risponde 403 alle richieste del monitor (prova del 2026-12-07): spenta.
+OLX_ENABLED = False
+OLX_PAGE_SIZE = 40
+KLEINANZEIGEN_ENABLED = True
+# Gumtree Australia risponde con una "Browser Challenge" (anti-bot): solo UK.
+GUMTREE_UK_ENABLED = True
+
+GROUP_INTERVALS = {
+    "subito": SUBITO_INTERVAL_SECONDS,
+    "marktplaats": 120,
+    "2dehands": 120,
+    "olx": 120,
+    "kleinanzeigen": 300,
+    "gumtree_uk": 300,
+}
+
 LOG_FILE = BASE_DIR / "logs" / "monitor.log"
 LOG_FILE_MAX_BYTES = 2_000_000
 LOG_FILE_BACKUPS = 5
@@ -70,6 +90,13 @@ MIN_INTERVAL_SECONDS = 30
 MAX_INTERVAL_SECONDS = 3600
 TIMER_PRESETS = [60, 90, 120, 180, 300, 600]
 CYCLE_JITTER_SECONDS = 3
+# Ritmo meno rigido: ogni attesa tra due giri varia a caso di +/- questa frazione
+# (0.15 = 15%: un giro "ogni 60 s" parte tra 51 e 69 s). Per eBay la variazione è solo
+# in più, così non si supera mai la quota giornaliera.
+INTERVAL_JITTER = 0.15
+# Dentro un giro, le ricerche delle varie parole partono scaglionate di questo intervallo
+# casuale (secondi), invece che tutte nello stesso istante.
+REQUEST_STAGGER_SECONDS = (0.5, 1.5)
 
 EBAY_DAILY_CALL_LIMIT = 5000
 EBAY_BUDGET_SAFETY = 0.9
@@ -107,6 +134,18 @@ INVITE_HOURS = 24
 DASHBOARD_SESSION_DAYS = 30
 
 NOTIFY_OLD_LISTINGS = False
+# Se il bot è rimasto spento, al riavvio notifica solo gli annunci delle ultime N ore,
+# non tutto quello che è uscito nel frattempo (evita valanghe dopo settimane di pausa).
+MAX_CATCHUP_HOURS = 2
+
+# Fuso orario per le date mostrate nelle notifiche.
+DISPLAY_TIMEZONE = "Europe/Rome"
+# Siti le cui foto Telegram non riesce a scaricare da solo: le scarichiamo noi e le carichiamo.
+# Nomi leggibili dei gruppi non eBay (menu Fonti e dashboard).
+GROUP_NAMES = {"subito": "Subito.it", "marktplaats": "Marktplaats.nl", "2dehands": "2dehands.be",
+               "olx": "OLX.pl", "kleinanzeigen": "Kleinanzeigen.de", "gumtree_uk": "Gumtree UK"}
+UPLOAD_PHOTOS_FOR_SOURCES = {"subito", "kleinanzeigen", "gumtree_uk"}
+MAX_PHOTO_BYTES = 5_000_000
 
 if EBAY_SANDBOX:
     EBAY_ONLY_LOCAL_ITEMS = False

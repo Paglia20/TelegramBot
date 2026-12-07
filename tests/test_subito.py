@@ -238,14 +238,15 @@ class GroupsTest(unittest.TestCase):
         from sources.registry import build_sources
         with patch_config(EBAY_CLIENT_ID="", EBAY_CLIENT_SECRET=""):
             built = build_sources(httpx.AsyncClient())
-        self.assertEqual(list(built.sources), ["subito"])
+        self.assertEqual(list(built.sources), ["subito", "marktplaats", "2dehands", "kleinanzeigen", "gumtree_uk"])
+        self.assertEqual(len(built.clients), 5)
         self.assertTrue(built.ebay_missing_credentials)
 
     def test_registry_builds_all(self):
         from sources.registry import build_sources
         with patch_config(EBAY_CLIENT_ID="id", EBAY_CLIENT_SECRET="secret"):
             built = build_sources(httpx.AsyncClient())
-        self.assertEqual(len(built.sources), len(config.EBAY_MARKETS) + 1)
+        self.assertEqual(len(built.sources), len(config.EBAY_MARKETS) + 5)
         self.assertEqual(built.sources["EBAY_IT"].group, "ebay_fast")
         self.assertEqual(built.sources["subito"].group, "subito")
 
@@ -268,3 +269,21 @@ class RunForeverGroupsTest(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(mon.next_cycle_by_group["subito"], time.time() + 50)
             mon.request_stop()
             await asyncio.wait_for(task, timeout=2)
+
+
+class SilentFailureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_unreadable_ads_are_an_error_not_silence(self):
+        site = FakeSubito([{"urn": "x", "titolo": "nuovo formato"}])
+        with self.assertRaises(SourceError):
+            await SubitoSource(site.client()).fetch([KW("ferrari")])
+
+    async def test_empty_list_with_results_is_an_error(self):
+        site = FakeSubito()
+        site.body = '{"count_all": 40, "ads": []}'
+        with self.assertRaises(SourceError):
+            await SubitoSource(site.client()).fetch([KW("ferrari")])
+
+    async def test_no_results_at_all_is_fine(self):
+        site = FakeSubito()
+        res = await SubitoSource(site.client()).fetch([KW("parola che non esiste")])
+        self.assertEqual(res.listings, [])

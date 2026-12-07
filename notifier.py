@@ -11,6 +11,23 @@ from models import Listing
 
 log = logging.getLogger(__name__)
 
+try:
+    from zoneinfo import ZoneInfo
+    _LOCAL_TZ = ZoneInfo(config.DISPLAY_TIMEZONE)
+except Exception:  # tzdata mancante: si usa l'ora del computer
+    _LOCAL_TZ = None
+
+
+def published_text(item: Listing) -> str:
+    """Data di pubblicazione leggibile, oppure "" se il sito non la dà."""
+    if not item.created_at or not item.date_known:
+        return ""
+    local = item.created_at.astimezone(_LOCAL_TZ)
+    # Alcuni siti (Kleinanzeigen per gli annunci vecchi) danno solo il giorno: niente ora finta.
+    if (local.hour, local.minute, local.second) == (0, 0, 0):
+        return local.strftime("%d/%m/%Y")
+    return local.strftime("%d/%m/%Y %H:%M")
+
 
 def format_listing(item: Listing, keyword: str, old_price: Optional[float] = None) -> str:
     e = html.escape
@@ -30,23 +47,40 @@ def format_listing(item: Listing, keyword: str, old_price: Optional[float] = Non
         f"Prezzo: {price}\n"
         f"Sito: {e(site)}\n"
         + (f"Luogo: {e(item.location)}\n" if item.location else "")
+        + (f"Pubblicato: {published_text(item)}\n" if published_text(item) else "")
         + f"Link: {e(item.url)}"
     )
 
 
 class Notifier:
-    def __init__(self, bot: Bot, recipients: Callable[[], list]):
+    def __init__(self, bot: Bot, recipients: Callable[[], list], http=None):
         self.bot = bot
         self.recipients = recipients
+        self.http = http
+
+    async def _download_photos(self, urls: list) -> list:
+        """Scarica le foto per caricarle su Telegram, quando Telegram non riesce a prenderle da solo."""
+        photos = []
+        for url in urls:
+            try:
+                resp = await self.http.get(url, headers={"Accept": "image/jpeg,image/png;q=0.9,*/*;q=0.5"})
+            except Exception as exc:
+                log.warning("Foto non scaricata (%s): %s", url, exc)
+                continue
+            if resp.status_code == 200 and 0 < len(resp.content) <= config.MAX_PHOTO_BYTES:
+                photos.append(resp.content)
+        return photos
 
     async def send_listing(self, item: Listing, keyword: str, old_price: Optional[float] = None) -> bool:
         text = format_listing(item, keyword, old_price)
-        results = [await self._send_listing_to(chat_id, item, text) for chat_id in self.recipients()]
+        photos = item.images[: config.MAX_PHOTOS]
+        if photos and self.http is not None and item.source in config.UPLOAD_PHOTOS_FOR_SOURCES:
+            photos = await self._download_photos(photos)
+        results = [await self._send_listing_to(chat_id, item, text, photos) for chat_id in self.recipients()]
         return any(results)
 
-    async def _send_listing_to(self, chat_id: int, item: Listing, text: str) -> bool:
+    async def _send_listing_to(self, chat_id: int, item: Listing, text: str, photos: list) -> bool:
         button = InlineKeyboardMarkup([[InlineKeyboardButton("Apri annuncio", url=item.url)]])
-        photos = item.images[: config.MAX_PHOTOS]
         if len(photos) > 1:
             try:
                 media = [InputMediaPhoto(url) for url in photos]

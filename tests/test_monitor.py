@@ -150,10 +150,42 @@ class CycleTest(unittest.IsolatedAsyncioTestCase):
         mon = self.monitor([FakeSource("EBAY_IT", [make_listing("1")])])
         self.notifier.fail = True
         await mon.run_cycle()
-        self.assertIsNone(self.store.get_seen("ebay:1"))
+        self.assertIsNotNone(self.store.get_seen("ebay:1"))
+        self.assertEqual(self.store.outbox_stats()["pending"], 1)
         self.notifier.fail = False
+        self.store.db.execute("UPDATE outbox SET next_try=0")
         await mon.run_cycle()
         self.assertEqual(self.sent_keys(), ["ebay:1"])
+        self.assertEqual(self.store.outbox_stats()["pending"], 0)
+
+    async def test_failed_notification_survives_restart_even_if_listing_is_gone(self):
+        add_old_keyword(self.store, "RTX 4090")
+        self.notifier.fail = True
+        await self.monitor([FakeSource("EBAY_IT", [make_listing("1", price=99)])]).run_cycle()
+        self.notifier.fail = False
+        self.store.db.execute("UPDATE outbox SET next_try=0")
+        restarted = self.monitor([FakeSource("EBAY_IT", [])])
+        await restarted.run_cycle()
+        self.assertEqual(self.sent_keys(), ["ebay:1"])
+        item = self.notifier.sent[0][0]
+        self.assertEqual(item.price, 99)
+        self.assertIsNotNone(item.created_at.tzinfo)
+
+    async def test_retry_waits_longer_each_time_and_drops_removed_keywords(self):
+        add_old_keyword(self.store, "RTX 4090")
+        self.notifier.fail = True
+        mon = self.monitor([FakeSource("EBAY_IT", [make_listing("1")])])
+        await mon.run_cycle()
+        self.store.db.execute("UPDATE outbox SET next_try=0")
+        await mon.run_cycle()
+        row = self.store.db.execute("SELECT attempts, next_try FROM outbox").fetchone()
+        self.assertEqual(row["attempts"], 2)
+        self.assertGreater(row["next_try"], time.time() + 50)
+        self.store.remove_keyword("RTX 4090")
+        add_old_keyword(self.store, "altro")
+        self.store.db.execute("UPDATE outbox SET next_try=0")
+        await mon.run_cycle()
+        self.assertEqual(self.store.outbox_stats()["pending"], 0)
 
     async def test_all_notifications_sent_without_limit(self):
         add_old_keyword(self.store, "Ferrari")
@@ -427,3 +459,44 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CatchUpTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.patcher = patch_config()
+        self.patcher.start()
+        self.store = temp_storage()
+        self.notifier = FakeNotifier()
+
+    async def asyncTearDown(self):
+        self.patcher.stop()
+
+    async def test_after_a_long_stop_only_recent_listings_are_notified(self):
+        add_old_keyword(self.store, "Ferrari", hours_ago=24 * 60)
+        self.store._set("last_active", time.time() - 60 * 86400)
+        old = make_listing("1", "Ferrari F40", seller="a", minutes_ago=60 * 24 * 10)
+        recent = make_listing("2", "Ferrari F40 nuova", seller="b", minutes_ago=30)
+        mon = Monitor(self.store, self.notifier, {"EBAY_IT": FakeSource("EBAY_IT", [old, recent])})
+        await mon.run_cycle()
+        self.assertEqual([i.item_key for i, _, _ in self.notifier.sent], ["ebay:2"])
+        self.assertGreater(self.store.last_active, time.time() - 5)
+
+    async def test_short_stop_recovers_everything_since_last_check(self):
+        add_old_keyword(self.store, "Ferrari", hours_ago=24 * 60)
+        self.store._set("last_active", time.time() - 2 * 3600)
+        during = make_listing("1", "Ferrari F40", seller="a", minutes_ago=90)
+        before = make_listing("2", "Ferrari F40 vecchia", seller="b", minutes_ago=180)
+        mon = Monitor(self.store, self.notifier, {"EBAY_IT": FakeSource("EBAY_IT", [during, before])})
+        await mon.run_cycle()
+        self.assertEqual([i.item_key for i, _, _ in self.notifier.sent], ["ebay:1"])
+
+
+class JitterTest(unittest.TestCase):
+    def test_fixed_groups_vary_both_ways_and_ebay_only_slower(self):
+        from monitor import jittered
+        with patch_config(INTERVAL_JITTER=0.15, CYCLE_JITTER_SECONDS=0):
+            fixed = [jittered(60, fixed=True) for _ in range(300)]
+            ebay = [jittered(200, fixed=False) for _ in range(300)]
+        self.assertTrue(all(51 <= x <= 69 for x in fixed))
+        self.assertTrue(min(fixed) < 57 and max(fixed) > 63)
+        self.assertTrue(all(200 <= x <= 230 for x in ebay))

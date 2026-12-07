@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import sqlite3
 import time
@@ -61,6 +62,17 @@ CREATE TABLE IF NOT EXISTS invites (
     expires_at REAL NOT NULL,
     created_by INTEGER
 );
+CREATE TABLE IF NOT EXISTS outbox (
+    item_key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    keyword TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    old_price REAL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_try REAL NOT NULL,
+    created_at REAL NOT NULL,
+    last_error TEXT
+);
 CREATE TABLE IF NOT EXISTS api_usage (
     day TEXT PRIMARY KEY,
     calls INTEGER NOT NULL
@@ -101,6 +113,14 @@ class Storage:
     @interval.setter
     def interval(self, seconds: int):
         self._set("interval", int(seconds))
+
+    @property
+    def last_active(self) -> float:
+        """Ultima volta in cui un ciclo di controllo è terminato."""
+        return float(self._get("last_active", 0) or 0)
+
+    def mark_active(self):
+        self._set("last_active", time.time())
 
     @property
     def paused(self) -> bool:
@@ -285,6 +305,43 @@ class Storage:
             return None
         self.db.execute("DELETE FROM invites WHERE token_hash=?", (token_hash,))
         return row["created_by"] if row["expires_at"] > time.time() else None
+
+    # Coda delle notifiche non riuscite: sopravvive ai riavvii.
+
+    def outbox_add(self, kind: str, listing: Listing, keyword: str, old_price: Optional[float] = None,
+                   delay: float = 30.0):
+        data = dataclasses.asdict(listing)
+        data["created_at"] = listing.created_at.isoformat() if listing.created_at else None
+        now = time.time()
+        self.db.execute(
+            "INSERT INTO outbox(item_key, kind, keyword, payload, old_price, attempts, next_try, created_at) "
+            "VALUES(?,?,?,?,?,1,?,?) ON CONFLICT(item_key) DO UPDATE SET kind=excluded.kind, "
+            "keyword=excluded.keyword, payload=excluded.payload, old_price=excluded.old_price",
+            (listing.item_key, kind, keyword, json.dumps(data), old_price, now + delay, now),
+        )
+
+    def outbox_due(self, now: Optional[float] = None, limit: int = 50) -> list:
+        rows = self.db.execute(
+            "SELECT * FROM outbox WHERE next_try<=? ORDER BY created_at LIMIT ?", (now or time.time(), limit)
+        ).fetchall()
+        result = []
+        for r in rows:
+            data = json.loads(r["payload"])
+            if data.get("created_at"):
+                data["created_at"] = datetime.fromisoformat(data["created_at"])
+            result.append({**dict(r), "listing": Listing(**data)})
+        return result
+
+    def outbox_retry_later(self, item_key: str, delay: float):
+        self.db.execute("UPDATE outbox SET attempts=attempts+1, next_try=? WHERE item_key=?",
+                        (time.time() + delay, item_key))
+
+    def outbox_remove(self, item_key: str):
+        self.db.execute("DELETE FROM outbox WHERE item_key=?", (item_key,))
+
+    def outbox_stats(self) -> dict:
+        row = self.db.execute("SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM outbox").fetchone()
+        return {"pending": int(row["n"] or 0), "oldest": row["oldest"]}
 
     @staticmethod
     def _today() -> str:

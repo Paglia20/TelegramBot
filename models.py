@@ -21,6 +21,8 @@ class Listing:
     location_country: str = ""
     created_at: Optional[datetime] = None
     location: str = ""
+    # False quando il sito non dà la data vera (Marktplaats): created_at è solo "quando l'abbiamo visto".
+    date_known: bool = True
 
     @property
     def price_text(self) -> str:

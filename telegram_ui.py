@@ -209,6 +209,10 @@ async def view_status(ctx):
         else:
             state = f"errore x{h.failures}: {html.escape(h.last_error[:120])}"
         lines.append(f"{info['name']}: {state}")
+    outbox = store.outbox_stats()
+    if outbox["pending"]:
+        lines.append(f"\nNotifiche in coda per un errore di Telegram: {outbox['pending']} "
+                     f"(la più vecchia del {_fmt_time(outbox['oldest'])})")
     lines.append(f"\nAnnunci nello storico: {store.seen_count()}")
     return "\n".join(lines), InlineKeyboardMarkup([[BTN("Aggiorna", callback_data="s")], BACK])
 

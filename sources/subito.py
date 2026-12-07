@@ -17,6 +17,7 @@ la risposta attesa è "2". Meno di 2 vuol dire che qualcosa è sparito, e rilegg
 
 import asyncio
 import logging
+import random
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -200,6 +201,15 @@ class SubitoSource(Source):
         ads = data.get("ads")
         if not isinstance(ads, list):
             raise SourceError("Subito.it: manca l'elenco 'ads' nella risposta, il formato potrebbe essere cambiato")
+        # Guasto silenzioso: la risposta arriva (200) ma non contiene niente di utilizzabile.
+        try:
+            total = int(data.get("count_all") or 0)
+        except (TypeError, ValueError):
+            total = 0
+        if not ads and total > 0:
+            raise SourceError(f"Subito.it: dice {total} risultati ma l'elenco è vuoto, il formato potrebbe essere cambiato")
+        if ads and not any(to_listing(ad) for ad in ads):
+            raise SourceError("Subito.it: nessun annuncio leggibile nella risposta, il formato è probabilmente cambiato")
         return ads, 1
 
     async def _fetch_term(self, term: str) -> tuple:
@@ -230,10 +240,17 @@ class SubitoSource(Source):
         listings = [x for x in (to_listing(ad) for ad in ads) if x]
         return listings, requests
 
+    async def _staggered(self, index: int, term: str):
+        """Le ricerche delle varie parole partono una dopo l'altra, con una pausa casuale."""
+        if index:
+            low, high = config.REQUEST_STAGGER_SECONDS
+            await asyncio.sleep(sum(random.uniform(low, high) for _ in range(index)))
+        return await self._fetch_term(term)
+
     async def fetch(self, keywords: list) -> FetchResult:
         terms = list(dict.fromkeys(k.term for k in keywords))
         self._state = {t: s for t, s in self._state.items() if t in terms}
-        results = await asyncio.gather(*(self._fetch_term(t) for t in terms), return_exceptions=True)
+        results = await asyncio.gather(*(self._staggered(i, t) for i, t in enumerate(terms)), return_exceptions=True)
         listings, requests, errors = [], 0, []
         for res in results:
             if isinstance(res, QuotaExceeded):

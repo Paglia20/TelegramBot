@@ -9,3 +9,7 @@ monitor*.db-shm
 # log del monitor
 logs/
 .DS_Store
+
+# pagine salvate a mano per le prove
+gumtree_*.html
+*.bak

@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 QUOTA_LIMITS = {"ebay": config.EBAY_DAILY_CALL_LIMIT}
 MIN_GAP_BETWEEN_CYCLES = 10
 TOUCH_EVERY_SECONDS = 3600
+OUTBOX_MAX_AGE_SECONDS = 24 * 3600
+OUTBOX_MAX_DELAY_SECONDS = 900
 PRUNE_EVERY_SECONDS = 6 * 3600
 
 
@@ -62,17 +64,28 @@ def source_group(src) -> str:
 
 def group_settings(group: str):
     """Intervallo fisso (o None per usare il timer del bot) e quota del gruppo."""
-    if group == "subito":
-        return config.SUBITO_INTERVAL_SECONDS, 1.0
+    if group in config.GROUP_INTERVALS:
+        return config.GROUP_INTERVALS[group], 1.0
     info = config.EBAY_GROUPS.get(group)
     if info:
         return info.get("interval"), float(info.get("quota_share", 1.0))
     return None, 1.0
 
 
+def jittered(interval: float, fixed: bool) -> float:
+    """Intervallo con una piccola variazione casuale, per non interrogare i siti a ritmo di metronomo.
+
+    fixed=True (Subito, Marktplaats...): +/- INTERVAL_JITTER.
+    fixed=False (eBay, legato alla quota): solo in più, mai più veloce di quanto la quota permette.
+    """
+    j = config.INTERVAL_JITTER
+    factor = random.uniform(1 - j, 1 + j) if fixed else random.uniform(1, 1 + j)
+    return interval * factor + random.uniform(0, config.CYCLE_JITTER_SECONDS)
+
+
 def group_name(group: str) -> str:
-    if group == "subito":
-        return "Subito.it"
+    if group in config.GROUP_NAMES:
+        return config.GROUP_NAMES[group]
     info = config.EBAY_GROUPS.get(group)
     return info.get("name", group) if info else group
 
@@ -96,6 +109,23 @@ class Monitor:
         self._stopping = False
         self._lock = asyncio.Lock()
         self.backlog: list = []
+        self.catchup_floor = self._compute_catchup_floor()
+
+    def _compute_catchup_floor(self) -> float:
+        """Annunci pubblicati prima di questo momento non vengono notificati.
+
+        Se il bot era spento da poco, si riparte da dove si era rimasti (con 15 minuti di margine).
+        Se era spento da molto, si recuperano solo le ultime MAX_CATCHUP_HOURS ore.
+        """
+        now = time.time()
+        floor = now - config.MAX_CATCHUP_HOURS * 3600
+        last = self.store.last_active
+        if last:
+            floor = max(floor, last - config.NEW_KEYWORD_LOOKBACK_MINUTES * 60)
+            if now - last > 3600:
+                log.info("Il bot era spento da %d minuti: notifico solo gli annunci dopo le %s",
+                         (now - last) // 60, time.strftime("%d/%m %H:%M", time.localtime(floor)))
+        return min(floor, now)
 
     @property
     def in_cycle(self) -> bool:
@@ -196,7 +226,7 @@ class Monitor:
                 log.exception("Errore inatteso nel ciclo del gruppo %s", group)
             elapsed = time.monotonic() - last_start
             interval = self.group_budget(group).effective if group else self.budget().effective
-            wait = max(1.0, interval + random.uniform(0, config.CYCLE_JITTER_SECONDS) - elapsed)
+            wait = max(1.0, jittered(interval, fixed=group in config.GROUP_INTERVALS) - elapsed)
             self.next_cycle_by_group[group] = time.time() + wait
             try:
                 await asyncio.wait_for(wake.wait(), timeout=wait)
@@ -261,6 +291,7 @@ class Monitor:
             if health.failures == 0 and health.last_ok >= stats.started_at:
                 health.last_matches = matches.get(src.id, 0)
 
+        self.store.mark_active()
         if now - self._last_prune > PRUNE_EVERY_SECONDS:
             removed = self.store.prune_seen(config.SEEN_RETENTION_DAYS)
             self._last_prune = now
@@ -317,7 +348,36 @@ class Monitor:
                         f"{int(pause // 60)} minuti, senza insistere.")
             await self.notifier.alert(text)
 
+    async def _flush_outbox(self, stats: CycleStats):
+        """Ritenta le notifiche fallite nei cicli precedenti (anche prima di un riavvio)."""
+        due = self.store.outbox_due()
+        if not due:
+            return
+        now = time.time()
+        matcher = self._current_matcher()
+        for row in due:
+            if self._halted():
+                return
+            item = row["listing"]
+            if now - row["created_at"] > OUTBOX_MAX_AGE_SECONDS:
+                log.warning("Notifica abbandonata dopo 24 ore di tentativi: %s", item.title)
+                self.store.outbox_remove(item.item_key)
+                continue
+            kw = matcher.match(item.title)
+            if kw is None:
+                self.store.outbox_remove(item.item_key)
+                continue
+            old_price = row["old_price"] if row["kind"] == "drop" else None
+            if await self.notifier.send_listing(item, kw.term, old_price=old_price):
+                self.store.outbox_remove(item.item_key)
+                stats.notified += 1
+                log.info("Notifica in coda inviata al tentativo %d: %s", row["attempts"] + 1, item.title)
+            else:
+                delay = min(30 * 2 ** row["attempts"], OUTBOX_MAX_DELAY_SECONDS)
+                self.store.outbox_retry_later(item.item_key, delay)
+
     async def _process(self, listings: list, keywords: list, stats: CycleStats):
+        await self._flush_outbox(stats)
         matcher = Matcher(keywords, [term for _, term in self.store.excludes()])
         by_title: dict = {}
         matches_by_source: dict = {}
@@ -361,7 +421,7 @@ class Monitor:
                     self.store.touch_seen(row, item)
                 continue
             if (not config.NOTIFY_OLD_LISTINGS and item.created_at
-                    and item.created_at.timestamp() < kw.created_at - lookback):
+                    and item.created_at.timestamp() < max(kw.created_at - lookback, self.catchup_floor)):
                 continue
             fp = fingerprint(item.seller, item.title)
             if config.CROSS_MARKET_DEDUP and item.seller:
@@ -401,13 +461,18 @@ class Monitor:
                 dropped += 1
                 continue
             if kind == "new":
-                if await self.notifier.send_listing(item, kw.term):
-                    self.store.insert_seen(item, extra, kw.term)
-                    stats.notified += 1
+                sent = await self.notifier.send_listing(item, kw.term)
+                self.store.insert_seen(item, extra, kw.term)
+                if not sent:
+                    self.store.outbox_add("new", item, kw.term)
+                    log.warning("Notifica non inviata, messa in coda: %s", item.title)
             else:
-                if await self.notifier.send_listing(item, kw.term, old_price=extra["price"]):
-                    self.store.touch_seen(extra, item, new_price=item.price)
-                    stats.notified += 1
+                sent = await self.notifier.send_listing(item, kw.term, old_price=extra["price"])
+                self.store.touch_seen(extra, item, new_price=item.price)
+                if not sent:
+                    self.store.outbox_add("drop", item, kw.term, old_price=extra["price"])
+            if sent:
+                stats.notified += 1
         if dropped:
             log.info("%d annunci in attesa scartati: parole o esclusioni cambiate durante l'invio", dropped)
         return matches_by_source

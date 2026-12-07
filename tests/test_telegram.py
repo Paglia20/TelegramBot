@@ -128,6 +128,18 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("1.234,50 EUR", text)
         self.assertIn("eBay Germania (pubblicato su eBay Italia)", text)
 
+    def test_published_date_shown_in_rome_time(self):
+        from datetime import datetime, timezone
+        item = make_listing("1")
+        item.created_at = datetime(2026, 12, 7, 0, 39, tzinfo=timezone.utc)
+        self.assertIn("Pubblicato: 07/12/2026 01:39", format_listing(item, "x"))
+
+    def test_published_date_hidden_when_unknown(self):
+        from datetime import datetime, timezone
+        item = make_listing("1", date_known=False)
+        item.created_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        self.assertNotIn("Pubblicato", format_listing(item, "x"))
+
     def test_price_drop_format(self):
         text = format_listing(make_listing("1", price=1350), "RTX 4090", old_price=1500)
         self.assertIn("Prezzo ribassato", text)
@@ -418,3 +430,24 @@ class ShutdownTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhotoUploadTest(unittest.IsolatedAsyncioTestCase):
+    async def test_subito_photos_are_downloaded_and_uploaded(self):
+        import httpx
+        from notifier import Notifier
+        seen = []
+
+        def handler(request):
+            seen.append(str(request.url))
+            return httpx.Response(200, content=b"\xff\xd8jpeg")
+
+        bot = FakeBot()
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        item = make_listing("1", images=["https://img/1", "https://img/2"], source="EBAY_IT")
+        item.source = "subito"
+        self.assertTrue(await Notifier(bot, lambda: [CHAT_ID], http=http).send_listing(item, "x"))
+        self.assertEqual(seen, ["https://img/1", "https://img/2"])
+        ebay = make_listing("2", images=["https://img/3"])
+        await Notifier(bot, lambda: [CHAT_ID], http=http).send_listing(ebay, "x")
+        self.assertEqual(len(seen), 2)

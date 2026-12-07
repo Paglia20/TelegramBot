@@ -410,6 +410,7 @@ class Dashboard:
             "sandbox": config.EBAY_SANDBOX,
             "paused": store.paused,
             "missing_credentials": monitor.missing_credentials,
+            "outbox": store.outbox_stats(),
             "started_at": monitor.started_at,
             "in_cycle": monitor.in_cycle,
             "next_cycle_at": monitor.next_cycle_at or None,

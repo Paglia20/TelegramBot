@@ -57,7 +57,7 @@ async def on_startup(app: Application):
         app.bot_data["ebay_auth"] = built.ebay_auth
     log.info("Fonti attive: %s", ", ".join(sorted({getattr(s, 'group', '?') for s in sources.values()})) or "nessuna")
 
-    notifier = Notifier(app.bot, lambda: telegram_ui.recipients(store))
+    notifier = Notifier(app.bot, lambda: telegram_ui.recipients(store), http=client)
     monitor = Monitor(store, notifier, sources, missing_credentials=missing)
     app.bot_data["monitor"] = monitor
     await app.bot.set_my_commands(telegram_ui.COMMANDS)
@@ -107,6 +107,10 @@ def main():
         ApplicationBuilder()
         .token(config.TELEGRAM_TOKEN)
         .rate_limiter(AIORateLimiter(max_retries=3))
+        .connect_timeout(10)
+        .read_timeout(30)
+        .write_timeout(30)
+        .media_write_timeout(60)
         .post_init(on_startup)
         .post_stop(on_stop)
         .post_shutdown(on_shutdown)
