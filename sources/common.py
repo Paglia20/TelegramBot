@@ -81,7 +81,7 @@ class KeywordSource(Source):
             resp = await self.client.get(url, params=params)
         if resp.status_code in (403, 429):
             retry = float(resp.headers.get("Retry-After", 0) or 0) or self.block_pause
-            raise QuotaExceeded(f"{self.name} ha risposto {resp.status_code}: pausa", retry)
+            raise QuotaExceeded(f"{self.name} ha risposto {resp.status_code}: pausa", retry, resp.status_code)
         if resp.status_code >= 400:
             raise SourceError(f"{self.name}: HTTP {resp.status_code} {resp.text[:150]}")
         if not as_json:

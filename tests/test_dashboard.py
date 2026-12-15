@@ -125,6 +125,16 @@ class LocalAccessTest(DashboardTestCase):
         self.assertEqual(markets["EBAY_IT"]["last_matches"], 7)
         self.assertEqual(markets["EBAY_IT"]["state"], "ok")
 
+    def test_blocked_site_is_explicit_in_status(self):
+        self.monitor.sources["EBAY_IT"].quota_group = None
+        self.monitor.health["EBAY_IT"].blocked_status = 403
+        self.monitor.quota_pause_until["EBAY_IT"] = time.time() + 600
+        markets = {m["id"]: m for m in self.client().get("/api/status").json()["markets"]}
+        self.assertEqual(markets["EBAY_IT"]["state"], "blocked")
+        self.assertEqual(markets["EBAY_IT"]["blocked_status"], 403)
+        self.assertGreater(markets["EBAY_IT"]["retry_at"], time.time() + 500)
+        self.assertNotEqual(markets["EBAY_DE"]["state"], "blocked")
+
     def fake_quota(self, remaining=4000, reset=None):
         calls = []
 

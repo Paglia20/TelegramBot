@@ -200,6 +200,8 @@ async def view_status(ctx):
         h = monitor.health.get(mid)
         if mid in disabled:
             state = "disattivato"
+        elif h and h.blocked_status:
+            state = f"BLOCCATO dal sito (HTTP {h.blocked_status}), riprova dalle {_fmt_time(monitor.pause_until(src))}"
         elif monitor.is_paused_by_quota(src):
             state = "in pausa (limite o blocco del sito)"
         elif h is None or (h.failures == 0 and not h.last_ok):

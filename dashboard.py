@@ -381,6 +381,8 @@ class Dashboard:
             h = monitor.health.get(mid)
             if mid in disabled:
                 state = "disabled"
+            elif h and h.blocked_status:
+                state = "blocked"
             elif monitor.is_paused_by_quota(monitor.sources[mid], now):
                 state = "quota"
             elif h is None or (h.failures == 0 and not h.last_ok):
@@ -389,7 +391,9 @@ class Dashboard:
                 state = "error"
             else:
                 state = "ok"
+            retry_at = monitor.pause_until(monitor.sources[mid]) if state in ("blocked", "quota") else 0
             markets.append({
+                "blocked_status": h.blocked_status if h else 0, "retry_at": retry_at or None,
                 "id": mid, "name": info["name"], "country": info["country"], "enabled": mid not in disabled,
                 "state": state, "failures": h.failures if h else 0, "last_ok": (h.last_ok or None) if h else None,
                 "last_error": h.last_error if h else "", "last_requests": h.last_requests if h else 0,

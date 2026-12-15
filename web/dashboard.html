@@ -447,6 +447,8 @@ a:hover { text-decoration: underline; }
     const on = s.markets.filter(m => m.enabled);
     if (!on.length) return ['warning', 'Nessuna fonte attiva'];
     if (!s.keywords.length) return ['warning', 'Nessuna parola da monitorare'];
+    const blocked = on.filter(m => m.state === 'blocked');
+    if (blocked.length) return ['critical', blocked.length === 1 ? `${blocked[0].name} ti ha bloccato` : `${blocked.length} siti ti hanno bloccato`];
     const bad = on.filter(m => m.state === 'error').length;
     if (bad === on.length) return ['critical', 'Tutte le fonti in errore'];
     if (bad) return ['warning', `Attivo, ${bad} ${bad === 1 ? 'fonte' : 'fonti'} in errore`];
@@ -529,7 +531,7 @@ a:hover { text-decoration: underline; }
   }
 
   const MARKET_STATE = {
-    ok: ['good', 'Funziona'], error: ['critical', 'Errore'], waiting: ['neutral', 'In attesa del primo controllo'],
+    ok: ['good', 'Funziona'], blocked: ['critical', 'Bloccato dal sito'], error: ['critical', 'Errore'], waiting: ['neutral', 'In attesa del primo controllo'],
     disabled: ['neutral', 'Disattivato'], quota: ['serious', 'In pausa per quota'], unavailable: ['serious', 'Credenziali mancanti'],
   };
   function renderMarkets(s) {
@@ -541,6 +543,7 @@ a:hover { text-decoration: underline; }
       if (m.state === 'ok') detail += ` · ${m.last_matches} ${m.last_matches === 1 ? 'riscontro' : 'riscontri'}`;
       if (m.state === 'ok' && m.last_ok) detail += ' · ultimo controllo ' + hhmm(m.last_ok);
       if (m.state === 'ok' && m.last_requests > 1) detail += ` · ${m.last_requests} chiamate`;
+      if (m.state === 'blocked') detail += ` (${m.blocked_status})` + (m.retry_at > s.now ? ' · riprova alle ' + hhmm(m.retry_at) : ' · riprova a breve');
       if (m.state === 'error') detail += ` ${m.failures} volte di fila` + (m.next_try ? ' · riprova alle ' + hhmm(m.next_try) : '');
       const sw = el('button', {
         class: 'switch', role: 'switch', 'aria-checked': String(m.enabled), 'aria-label': `${m.enabled ? 'Disattiva' : 'Attiva'} ${m.name}`,

@@ -170,7 +170,7 @@ class SubitoSource(Source):
         if resp.status_code in (403, 429):
             # Blocco anti bot o troppe richieste: ci fermiamo, non insistiamo.
             retry = float(resp.headers.get("Retry-After", 0) or 0) or config.SUBITO_BLOCK_PAUSE_SECONDS
-            raise QuotaExceeded(f"Subito.it ha risposto {resp.status_code}: pausa", retry)
+            raise QuotaExceeded(f"Subito.it ha risposto {resp.status_code}: pausa", retry, resp.status_code)
         if resp.status_code >= 400:
             raise SourceError(f"Subito.it: HTTP {resp.status_code} {resp.text[:200]}")
         try:

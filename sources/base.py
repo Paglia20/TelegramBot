@@ -9,9 +9,10 @@ class SourceError(Exception):
 
 
 class QuotaExceeded(SourceError):
-    def __init__(self, message: str, retry_after: float):
+    def __init__(self, message: str, retry_after: float, status: int = 0):
         super().__init__(message)
         self.retry_after = retry_after
+        self.status = status  # codice HTTP del rifiuto (403, 429), 0 se non c'è
 
 
 class Source(ABC):

@@ -254,6 +254,19 @@ class CycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(stats.skipped_reason, "")
         self.assertEqual(len(self.notifier.alerts), 1)
 
+    async def test_site_block_is_remembered_until_a_good_answer(self):
+        add_old_keyword(self.store, "RTX 4090")
+        src = FakeSource("EBAY_IT", error=QuotaExceeded("403", retry_after=120, status=403))
+        src.quota_group = None
+        mon = self.monitor([src])
+        await mon.run_cycle()
+        self.assertEqual(mon.health["EBAY_IT"].blocked_status, 403)
+        self.assertGreater(mon.pause_until(src), time.time() + 100)
+        src.error = None
+        mon.quota_pause_until.clear()
+        await mon.run_cycle()
+        self.assertEqual(mon.health["EBAY_IT"].blocked_status, 0)
+
     async def test_skip_reasons(self):
         mon = self.monitor([FakeSource("EBAY_IT")])
         self.assertEqual((await mon.run_cycle()).skipped_reason, "nessuna parola da monitorare")

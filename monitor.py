@@ -29,6 +29,7 @@ class SourceHealth:
     last_ok: float = 0.0
     last_requests: int = 0
     last_matches: int = 0
+    blocked_status: int = 0  # 403 o 429 se il sito ci ha rifiutato, 0 dopo la prima risposta buona
 
 
 @dataclass
@@ -161,6 +162,9 @@ class Monitor:
     def is_paused_by_quota(self, src, now: Optional[float] = None) -> bool:
         key = getattr(src, "quota_group", None) or src.id
         return self.quota_pause_until.get(key, 0) > (now or time.time())
+
+    def pause_until(self, src) -> float:
+        return self.quota_pause_until.get(getattr(src, "quota_group", None) or src.id, 0)
 
     def active_sources(self, group: Optional[str] = None) -> list:
         disabled = self.store.disabled_sources()
@@ -325,6 +329,7 @@ class Monitor:
     async def _on_failure(self, src: Source, exc: Exception):
         health = self.health[src.id]
         health.failures += 1
+        health.blocked_status = 0
         health.last_error = f"{type(exc).__name__}: {exc}"[:300]
         base = self.group_budget(source_group(src)).effective
         backoff = min(base * 2 ** (health.failures - 1), config.MAX_BACKOFF_SECONDS)
@@ -339,6 +344,8 @@ class Monitor:
         group = getattr(src, "quota_group", None) or src.id
         already = self.quota_pause_until.get(group, 0) > time.time()
         self.quota_pause_until[group] = time.time() + pause
+        if not getattr(src, "quota_group", None):
+            self.health[src.id].blocked_status = exc.status
         log.warning("%s: limite raggiunto o accesso bloccato, pausa di %d s (%s)", group, pause, exc)
         if not already:
             if getattr(src, "quota_group", None):
