@@ -39,13 +39,38 @@ Il monitor si presenta sempre con il suo vero nome, `annunci-monitor/2.0 (uso pe
 | Bazoš.cz | `/rss.php?hledat=...` | RSS | 180 s | 49 annunci | prezzi in corone | vieta le ricerche (`hledat=`), anche se offre il feed |
 | Aukro.cz | `/vysledky-vyhledavani?text=...&sort=startingTime:DESC` | HTML | 600 s | 29 annunci | con parole generiche come "ferrari" l'ordine per data si perde | non trovato un divieto per la ricerca |
 | Sbazar.cz | `/api/v1/items/search` | JSON | 120 s | 38 annunci | notifiche senza foto: il server delle immagini le rifiuta | **vieta tutto il sito** |
-| FerrariChat | RSS di 5 sezioni di vendita | RSS | 600 s | 250 discussioni | nessun prezzo. Non dà la data di apertura | non leggibile: al suo posto arriva una verifica di Cloudflare |
-| Ferrarista.club | RSS di 2 sezioni di vendita | RSS | 900 s | 50 discussioni | nessun prezzo | non trovato un divieto per i feed |
+| FerrariChat | RSS di 5 sezioni di vendita, più le pagine delle discussioni che ti interessano | RSS + HTML | 600 s | 250 discussioni | foto visibili solo agli iscritti. Vedi "Come si leggono i forum" | non leggibile: al suo posto arriva una verifica di Cloudflare |
+| Ferrarista.club | RSS di 2 sezioni di vendita, più le pagine delle discussioni che ti interessano | RSS + HTML | 900 s | 50 discussioni | alcune discussioni sono riservate ai soci. Vedi "Come si leggono i forum" | non trovato un divieto per i feed |
 
 Due cose diverse da quello che sapevamo:
 
 - **FerrariChat** era segnato come bloccato da Cloudflare. Oggi i feed rispondono senza nessuna verifica, ma altre pagine del sito la mostrano ancora. Può tornare a bloccare.
 - **Ferrarista.club** ha spostato il forum. Il vecchio indirizzo `forum/6-petites-annonces` non esiste più, e le nuove sezioni hanno un feed RSS.
+
+### Come si leggono i forum
+
+Un forum non offre dati in JSON, ma le sue pagine sono pubbliche e il testo dei post è dentro l'HTML. Il monitor lavora in due passi:
+
+1. Legge i feed RSS, che elencano le discussioni con il titolo e l'inizio del primo post.
+2. Apre la pagina HTML **solo** delle discussioni che contengono una tua parola, al massimo 6 pagine per giro e con una pausa tra l'una e l'altra.
+
+| Dato | Prima (solo RSS) | Adesso (RSS + pagina) |
+|---|---|---|
+| Parola cercata | solo nel titolo | anche nel testo del primo post |
+| Testo dell'annuncio | no | sì, le prime righe nel messaggio |
+| Prezzo | no | sì, se chi vende lo scrive in modo chiaro |
+| Data di apertura | solo Ferrarista | tutti e due |
+| Vendo o cerco | no | "For Sale" o "Wanted" su FerrariChat |
+| Foto | no | sì su Ferrarista, no su FerrariChat (serve essere iscritti) |
+| Risposte nuove | no | sì, un messaggio per discussione, per esempio "2 risposte nuove" |
+
+**Il prezzo è prudente.** Nel testo si trovano anche spese di spedizione, fatture e prezzi del nuovo. Se ci sono più cifre e nessuna è indicata come prezzo richiesto, leggi "n.d." e controlli nel testo. Resta una lettura automatica: può sbagliare.
+
+**Le risposte nuove.** FerrariChat le segnala nel feed, quindi arrivano entro un giro. Ferrarista no, quindi il monitor ripassa ogni 3 ore sulle discussioni che ti interessano. Vengono seguite solo le discussioni ancora presenti nei feed (50 per sezione su FerrariChat, 25 su Ferrarista).
+
+**Le pagine riservate ai soci** vengono saltate, senza fermare la fonte. Se invece compare una verifica di Cloudflare, la fonte si ferma per un'ora come tutte le altre.
+
+Si regola tutto in `config.py`: `FORUM_MATCH_TEXT`, `FORUM_NOTIFY_REPLIES`, `FORUM_MAX_PAGES_PER_CYCLE`, `FORUM_RECHECK_SECONDS`. Il codice è in `sources/forum.py`.
 
 **Perché nei forum vedi un'etichetta nel titolo.** Su un forum Ferrari quasi nessuno scrive "Ferrari": il titolo è "F40 wheels". La tua parola "ferrari f40" non lo troverebbe. Per questo il monitor aggiunge il nome della sezione, per esempio "F40 wheels [Ferrari ricambi e collezione]".
 
@@ -82,6 +107,8 @@ Ho provato anche Gumtree Sudafrica: risponde con una verifica di Cloudflare.
 
 ## 5. La prova completa
 
+Questa prova è precedente alla lettura delle pagine dei forum, provata a parte più sotto.
+
 Ho fatto girare il monitor vero, con un database di prova e senza mandare niente su Telegram. Due giri a circa 90 secondi di distanza, parola "ferrari f40".
 
 | Fonte | Annunci letti | Con "ferrari f40" nel titolo | Nuovi al primo giro | Nuovi al secondo giro |
@@ -105,6 +132,8 @@ Ho fatto girare il monitor vero, con un database di prova e senza mandare niente
 Nessun errore e nessun blocco. Al primo giro arrivano gli annunci delle ultime 2 ore, come previsto. Al secondo giro zero: vuol dire che non ci sono falsi "nuovi".
 
 I 16 mercati eBay li ho provati a parte, con una chiamata ciascuno: rispondono tutti.
+
+**I due forum con la lettura delle pagine.** Prova a parte con il monitor vero e le parole "360 modena", "348" e "f355". Con la finestra normale di 2 ore non c'era niente di nuovo, quindi solo per la prova l'ho allargata a 3 giorni. Al primo giro: 3 annunci e 3 avvisi di risposte nuove, tra cui "venditore: Price dropped: $100,000". Al secondo giro zero, quindi nessun doppione. Nessun errore.
 
 **Cosa questa prova non dice.** Due giri non dimostrano che un sito ci sopporti per settimane. Vinted e FerrariChat usano protezioni severe e sono i primi da tenere d'occhio. In più non ho mandato notifiche vere, quindi le foto delle nuove fonti su Telegram sono da vedere dal vivo.
 

@@ -94,7 +94,7 @@ _FC = "https://www.ferrarichat.com/forum/forums/{}/index.rss?order=post_date&dir
 _FL = "https://www.ferrarista.club/ferrari-forum/forums/forum/{}.xml/"
 RSS_SITES = {
     "ferrarichat": {
-        "enabled": True, "name": "FerrariChat", "country": "US", "date_is_activity": True,
+        "enabled": True, "name": "FerrariChat", "country": "US", "date_is_activity": True, "engine": "xenforo",
         "feeds": [
             {"label": "Ferrari in vendita", "url": _FC.format("ferraris.242")},
             {"label": "Ferrari ricambi e collezione", "url": _FC.format("ferrari-parts-collectibles.243")},
@@ -104,7 +104,7 @@ RSS_SITES = {
         ],
     },
     "ferrarista": {
-        "enabled": True, "name": "Ferrarista.club", "country": "FR", "date_is_activity": False,
+        "enabled": True, "name": "Ferrarista.club", "country": "FR", "date_is_activity": False, "engine": "invision",
         "feeds": [
             {"label": "Ferrari in vendita", "url": _FL.format(
                 "25-le-march%C3%A9-des-r%C3%AAves-ferrari-%C3%A0-vendre-%C3%A0-trouver-et-%C3%A0-ch%C3%A9rir")},
@@ -113,6 +113,14 @@ RSS_SITES = {
         ],
     },
 }
+
+# Pagine HTML dei forum: si aprono solo le discussioni che contengono una parola cercata.
+FORUM_MATCH_TEXT = True        # cerca le parole anche nel testo del primo post, non solo nel titolo
+FORUM_NOTIFY_REPLIES = True    # avvisa quando arrivano risposte nuove nelle discussioni trovate
+FORUM_MAX_PAGES_PER_CYCLE = 6  # pagine al massimo per giro
+FORUM_PAGE_PAUSE_SECONDS = (1.5, 3.0)
+FORUM_RECHECK_SECONDS = 3 * 3600  # Ferrarista non segnala le risposte nel feed: ogni quanto ripassare
+FORUM_EXCERPT_CHARS = 300      # quanto testo del post mostrare su Telegram
 
 GROUP_INTERVALS = {
     "subito": SUBITO_INTERVAL_SECONDS,

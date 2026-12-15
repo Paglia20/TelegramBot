@@ -3,11 +3,15 @@
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import httpx
 
 import config
+from matching import Matcher
+from models import Keyword, Listing
 from monitor import Monitor
+from notifier import format_listing
 from sources import QuotaExceeded, SourceError, registry
 from sources.aukro import AukroSource
 from sources.bazos import BazosSource, split_title
@@ -15,7 +19,8 @@ from sources.catawiki import CatawikiSource
 from sources.common import FirstSeenClock, SortedClock, json_after, next_stream
 from sources.ebay import EbayAuth, EbaySource
 from sources.ricardo import RicardoSource
-from sources.rss import ForumSource, parse_feed
+from sources.forum import ForumSource, find_price, parse_invision, parse_xenforo
+from sources.rss import parse_feed
 from sources.sbazar import SbazarSource
 from sources.vinted import VintedSource
 from sources.willhaben import WillhabenSource
@@ -229,6 +234,54 @@ class BazosTest(SourceCase):
         self.assertEqual(await self.read(BazosSource(self.client())), [])
 
 
+def fc_post(post_id, author, when, body, date=None):
+    date = date or f'<abbr class="DateTime" data-time="{int(when.timestamp())}">x</abbr>'
+    return (f'<li id="post-{post_id}" class="message" data-author="{author}"><div class="messageMeta">{date}</div>'
+            f'<article><blockquote class="messageText">{body}<div class="messageTextEndMarker">&nbsp;</div></blockquote></article></li>')
+
+
+def fc_page(*posts):
+    return '<h1><span class="prefix">For Sale</span> titolo</h1><ol>' + "".join(posts) + "</ol>"
+
+
+INVISION = """
+<ul class="ipsPagination"><li class="ipsPagination_last"><a href="https://www.ferrarista.club/t/?page=3">x</a></li></ul>
+<article id="elComment_10"><h3 class="cAuthorPane_author"><strong>Olivier</strong></h3>
+<div class="ipsComment_meta"><time datetime="2026-12-12T08:49:13Z">x</time></div>
+<div data-role="commentContent"><p>Vends <b>F40</b></p><p>Prix : 900&nbsp;000 €</p>
+<a class="ipsAttachLink ipsAttachLink_image" href="https://www.ferrarista.club/u/a-full.jpg"><img class="ipsImage" src="https://www.ferrarista.club/u/a.jpg"></a></div></article>
+<article id="elComment_11"><h3 class="cAuthorPane_author"><strong>Bob</strong></h3>
+<div class="ipsComment_meta"><time datetime="2026-12-13T08:49:13Z">x</time></div>
+<div data-role="commentContent"><blockquote class="ipsQuote">Vends F40 <img class="ipsImage" src="https://www.ferrarista.club/u/a.jpg"></blockquote><p>Belle</p></div></article>
+"""
+
+
+class ForumSite:
+    """FerrariChat finto: lo stesso feed per tutte le sezioni, più le pagine delle discussioni."""
+
+    def __init__(self, case, now):
+        self.case, self.feed, self.pages, self.opened = case, [], {}, []
+
+    def client(self):
+        return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
+
+    def handle(self, request):
+        if "/threads/" in request.url.path:
+            thread = int(request.url.path.rstrip("/").rsplit(".", 1)[1])
+            self.opened.append(thread)
+            page = self.pages[thread]
+            return page if isinstance(page, httpx.Response) else httpx.Response(200, text=page)
+        return httpx.Response(200, text=rss(*(
+            (title, f"https://www.ferrarichat.com/forum/threads/x.{i}/", text, format_datetime(when))
+            for title, i, text, when in self.feed)))
+
+
+def fast_forum(**extra):
+    sites = {**config.RSS_SITES, "ferrarichat": {**config.RSS_SITES["ferrarichat"],
+                                                 "feeds": config.RSS_SITES["ferrarichat"]["feeds"][:1]}}
+    return patch_config(FORUM_PAGE_PAUSE_SECONDS=(0, 0), RSS_SITES=sites, **extra)
+
+
 class ForumTest(SourceCase):
     def fc(self, *ids):
         return rss(*((f"F40 wheels {i}", f"https://www.ferrarichat.com/forum/threads/f40-wheels.{i}/", "", PUB) for i in ids))
@@ -236,7 +289,8 @@ class ForumTest(SourceCase):
     async def test_ferrarichat_bumped_thread_is_not_new(self):
         src = ForumSource("ferrarichat", self.client())
         self.body = self.fc(100, 98)
-        first = await self.read(src)
+        with patch_config(FORUM_MAX_PAGES_PER_CYCLE=0):  # qui si provano solo i feed
+            first = await self.read(src)
         self.assertEqual(len(self.calls), len(config.RSS_SITES["ferrarichat"]["feeds"]))
         self.assertEqual(src.requests_per_cycle(TERM * 3), len(self.calls))
         self.assertTrue(all(x.created_at == FirstSeenClock.OLD for x in first))
@@ -252,6 +306,125 @@ class ForumTest(SourceCase):
         self.body = rss(("F355 GTS", "https://www.ferrarista.club/ferrari-forum/forums/topic/23858-f355/", "", PUB))
         item = (await self.read(ForumSource("ferrarista", self.client())))[0]
         self.assertEqual((item.item_key, item.created_at.hour), ("ferrarista:23858", 15))
+
+    async def test_ferrarichat_opens_only_matching_threads_and_reports_replies(self):
+        now = datetime.now(timezone.utc)
+        site = ForumSite(self, now)
+        src = ForumSource("ferrarichat", site.client())
+        site.feed = [("F355 bushings", 200, "Full set for the 355", now), ("Dino parts", 201, "Nothing else", now)]
+        site.pages[200] = fc_page(fc_post(1, "Ken", now, 'Full set for the F355.<br />Asking <b>$3k</b>.'))
+        with fast_forum():
+            first = {x.item_key: x for x in (await src.fetch([KW("f355")])).listings}
+            self.assertEqual(site.opened, [200])  # la discussione Dino non viene mai aperta
+            main = first["ferrarichat:200"]
+            self.assertEqual((main.price, main.currency), (3000.0, "USD"))
+            self.assertTrue(main.title.startswith("For Sale: F355 bushings"))
+            self.assertTrue(main.date_known)
+            self.assertIn("Asking $3k.", main.excerpt)
+            await src.fetch([KW("f355")])
+            self.assertEqual(site.opened, [200])  # niente di nuovo nel feed: non si riapre
+
+            later = now + timedelta(minutes=10)
+            site.feed[0] = ("F355 bushings", 200, "Full set for the 355", later)
+            quote = '<div class="bbCodeBlock bbCodeQuote"><blockquote>Asking $3k</blockquote></div>'
+            site.pages[200] = fc_page(fc_post(1, "Ken", now, "Full set. Asking $3k."), fc_post(2, "Bob", later, "Still there?"),
+                                      fc_post(3, "Ken", later, quote + "Price dropped: $2,500"))
+            updates = [x for x in (await src.fetch([KW("f355")])).listings if x.header]
+        self.assertEqual([(x.item_key, x.header, x.price) for x in updates],
+                         [("ferrarichat:200#r3", "2 risposte nuove", 2500.0)])
+        self.assertEqual(updates[0].excerpt, "venditore: Price dropped: $2,500")
+        self.assertEqual(updates[0].url, "https://www.ferrarichat.com/forum/posts/2/")
+
+    async def test_replies_can_be_switched_off(self):
+        now = datetime.now(timezone.utc)
+        site = ForumSite(self, now)
+        site.feed = [("F355 bushings", 200, "", now)]
+        site.pages[200] = fc_page(fc_post(1, "Ken", now - timedelta(days=9), "old"), fc_post(2, "Bob", now, "hi"))
+        for enabled in (True, False):
+            with fast_forum(FORUM_NOTIFY_REPLIES=enabled):
+                found = (await ForumSource("ferrarichat", site.client()).fetch([KW("f355")])).listings
+            self.assertEqual([x.header for x in found if x.header], ["1 risposta nuova"] if enabled else [])
+
+    async def test_page_cap_per_cycle(self):
+        now = datetime.now(timezone.utc)
+        site = ForumSite(self, now)
+        site.feed = [(f"F355 part {i}", i, "", now) for i in range(300, 305)]
+        for i in range(300, 305):
+            site.pages[i] = fc_page(fc_post(i, "Ken", now, "x"))
+        src = ForumSource("ferrarichat", site.client())
+        with fast_forum(FORUM_MAX_PAGES_PER_CYCLE=2):
+            for expected in (2, 4, 5, 5):
+                await src.fetch([KW("f355")])
+                self.assertEqual(len(site.opened), expected)
+
+    async def test_reserved_topic_is_skipped_but_challenge_pauses(self):
+        now = datetime.now(timezone.utc)
+        site = ForumSite(self, now)
+        site.feed = [("F355 bushings", 200, "Asking $3k", now)]
+        site.pages[200] = httpx.Response(403, text="vous n'avez pas la permission pour cela")
+        src = ForumSource("ferrarichat", site.client())
+        with fast_forum():
+            item = [x for x in (await src.fetch([KW("f355")])).listings][0]
+            self.assertEqual((item.price, item.excerpt), (None, "Asking $3k"))
+            await src.fetch([KW("f355")])
+            self.assertEqual(site.opened, [200])
+            for reply in (httpx.Response(403, headers={"cf-mitigated": "challenge"}, text="x"),
+                          httpx.Response(403, text="<title>Just a moment...</title>"), httpx.Response(429, text="x")):
+                site.pages[200] = reply
+                with self.assertRaises(QuotaExceeded):
+                    await ForumSource("ferrarichat", site.client()).fetch([KW("f355")])
+
+    async def test_unreadable_page_keeps_the_feed_and_gives_up_after_three(self):
+        now = datetime.now(timezone.utc)
+        site = ForumSite(self, now)
+        site.feed = [("F355 bushings", 200, "", now)]
+        site.pages[200] = httpx.Response(200, text="<html>tutto diverso</html>")
+        src = ForumSource("ferrarichat", site.client())
+        with fast_forum():
+            for _ in range(5):
+                self.assertEqual((await src.fetch([KW("f355")])).listings[0].item_key, "ferrarichat:200")
+        self.assertEqual(len(site.opened), 3)
+
+    def test_find_price(self):
+        for text, expected in (
+                ("Asking $3k.", (3000.0, "USD")), ("Prix : 150 000€", (150000.0, "EUR")), ("Tarif : 175 K€.", (175000.0, "EUR")),
+                ("asking 415 euro", (415.0, "EUR")), ("Prix 179'000 CHF.", (179000.0, "CHF")), ("£1,100.50", (1100.5, "GBP")),
+                ("These cost $24,000 new. Asking $15,000", (15000.0, "USD")),
+                ("call 317-670-6397 $106,000.00", (106000.0, "USD")),  # numero di telefono prima del prezzo
+                ("$557k MSRP", (None, "")), ("1 800 € de pièces\n109 000 € avec jantes", (None, "")),
+                ("44,841 miles", (None, "")), ("", (None, ""))):
+            with self.subTest(text):
+                self.assertEqual(find_price(text), expected)
+
+    def test_invision_page(self):
+        page = parse_invision(INVISION, "https://www.ferrarista.club/")
+        self.assertEqual([p.id for p in page.posts], [10, 11])
+        self.assertEqual((page.posts[0].author, page.posts[0].text), ("Olivier", "Vends F40\nPrix : 900 000 €"))
+        self.assertEqual(page.posts[0].images, ["https://www.ferrarista.club/u/a.jpg"])
+        self.assertEqual((page.posts[1].text, page.posts[1].images), ("Belle", []))  # la citazione non conta
+        self.assertEqual(page.last_page, "https://www.ferrarista.club/t/?page=3")
+
+    def test_xenforo_last_page_and_old_date(self):
+        nav = '<div class="PageNav" data-page="1" data-last="12" data-baseurl="threads/x.5/page-{{sentinel}}"></div>'
+        old = '<span class="DateTime" title="Nov 29, 2026 at 5:00 PM">Nov 29</span>'
+        page = parse_xenforo(nav + fc_page(fc_post(1, "Ken", None, "x", old)), "https://www.ferrarichat.com/forum/")
+        self.assertEqual(page.last_page, "https://www.ferrarichat.com/forum/threads/x.5/page-12")
+        self.assertEqual(page.posts[0].date.utcoffset(), timedelta(hours=-6))
+
+    def test_matches_post_text_but_not_loose_letters(self):
+        matcher = Matcher([Keyword(1, "ferrari f40", "ferrari f40", 0.0)], ["lego"])
+        def item(title, text):
+            return Listing("f", "F", "f:1", title, "u", text=text)
+        self.assertIsNotNone(matcher.match_item(item("Magazine collection [Ferrari libri]", "including F40 issues")))
+        self.assertIsNone(matcher.match_item(item("Collection [Ferrari libri]", "f stands for 40 issues")))
+        self.assertIsNone(matcher.match_item(item("Lego [Ferrari]", "F40")))
+        self.assertIsNone(matcher.match_item(item("Collection [Ferrari libri]", "")))
+
+    def test_message_shows_header_and_shortened_text(self):
+        text = format_listing(Listing("f", "F", "f:1", "T", "u", header="2 risposte nuove", excerpt="<b> " + "parola " * 200), "k")
+        self.assertIn("<b>2 risposte nuove</b>", text)
+        self.assertIn("Testo: &lt;b&gt; parola", text)
+        self.assertLess(len(text), 1024)
 
     def test_web_page_instead_of_feed(self):
         with self.assertRaises(SourceError):

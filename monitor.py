@@ -415,7 +415,7 @@ class Monitor:
                 log.warning("Notifica abbandonata dopo 24 ore di tentativi: %s", item.title)
                 self.store.outbox_remove(item.item_key)
                 continue
-            kw = matcher.match(item.title)
+            kw = matcher.match_item(item)
             if kw is None:
                 self.store.outbox_remove(item.item_key)
                 continue
@@ -434,9 +434,9 @@ class Monitor:
         by_title: dict = {}
         matches_by_source: dict = {}
         for item in listings:
-            if item.title not in by_title:
-                by_title[item.title] = matcher.match(item.title)
-            if by_title[item.title] is not None:
+            if (item.title, item.text) not in by_title:
+                by_title[item.title, item.text] = matcher.match_item(item)
+            if by_title[item.title, item.text] is not None:
                 matches_by_source[item.source] = matches_by_source.get(item.source, 0) + 1
         best: dict = {}
         for item in listings:
@@ -450,7 +450,7 @@ class Monitor:
         window_start = now - config.CROSS_MARKET_WINDOW_DAYS * 86400
         backlog = []
         for kind, item, _, extra in self.backlog:
-            kw = matcher.match(item.title)
+            kw = matcher.match_item(item)
             if kw is None or (kind == "new" and self.store.get_seen(item.item_key) is not None):
                 continue
             backlog.append((kind, item, kw, extra))
@@ -459,7 +459,7 @@ class Monitor:
         outbox = []
 
         for item in ordered:
-            kw = by_title[item.title]
+            kw = by_title[item.title, item.text]
             if kw is None:
                 continue
             stats.matched += 1
@@ -508,7 +508,7 @@ class Monitor:
                 log.info("Pausa: %d notifiche non inviate, partiranno quando riprende il monitoraggio",
                          len(outbox) - position)
                 break
-            kw = self._current_matcher().match(item.title)
+            kw = self._current_matcher().match_item(item)
             if kw is None:
                 dropped += 1
                 continue

@@ -172,14 +172,12 @@ Solo eBay ha un'API ufficiale con regole scritte. Gli altri siti usano JSON o HT
 - **OLX.pl**: risponde 403 alle richieste del monitor. Spenta (`OLX_ENABLED = False`), il codice resta.
 - **Gumtree Australia**: risponde con una "Browser Challenge" anti-bot.
 - **Wallapop**: l'API c'è, ma un firewall (CloudFront) rifiuta tutto ciò che non è la loro web app. Per passare bisognerebbe fingersi l'app. Alternativa: gli avvisi delle ricerche salvate nell'app Wallapop.
-- **ferrarichat.com**: challenge Cloudflare, anche sul feed RSS.
 - **Facebook Marketplace**: escluso dall'inizio, perché serve il login.
 
 ### Non provate, probabilmente fattibili
 
 Stima, da confermare con una prova come per le altre:
 
-- **ferrarista.club**: la sezione "Petites annonces" del forum è HTML pubblico, senza RSS.
 - **Bazoš.cz**: sito semplice in HTML.
 - **Willhaben.at**: le pagine contengono già i dati in JSON.
 - **Sbazar.cz** e **Aukro.cz**: siti con API JSON usate dalla pagina.

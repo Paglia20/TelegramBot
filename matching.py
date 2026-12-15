@@ -41,6 +41,22 @@ def _term_matches(norm_term: str, title: _Title) -> bool:
     return "".join(parts) in title.windows
 
 
+def contains_phrase(term: str, title: str, text: str = "") -> bool:
+    """Vero se ogni parola di term compare nel titolo o nel testo, scritta di seguito.
+
+    Più severo del confronto sul solo titolo: in un testo lungo "F40" non deve scattare per una "f"
+    in un punto e un "40" in un altro.
+    """
+    words = ["".join(normalize(w).split()) for w in term.split()]
+    words = [w for w in words if w]
+    if not words:
+        return False
+    if _term_matches(normalize(term), _Title(title)):
+        return True
+    windows = _Title(title).windows | _Title(text).windows if text else set()
+    return all(w in windows for w in words)
+
+
 class Matcher:
     def __init__(self, keywords: Iterable[Keyword], excludes: Iterable[str]):
         self.keywords = sorted(keywords, key=lambda k: len(k.norm), reverse=True)
@@ -55,6 +71,13 @@ class Matcher:
             if _term_matches(kw.norm, parsed):
                 return kw
         return None
+
+    def match_item(self, item) -> Optional[Keyword]:
+        """Come match, ma per i forum guarda anche il testo del post. Le esclusioni valgono sul titolo."""
+        found = self.match(item.title)
+        if found or not item.text or self.excluded_by(item.title):
+            return found
+        return next((kw for kw in self.keywords if contains_phrase(kw.term, item.title, item.text)), None)
 
     def excluded_by(self, title: str) -> Optional[str]:
         parsed = _Title(title)

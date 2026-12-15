@@ -23,6 +23,11 @@ class Listing:
     location: str = ""
     # False quando il sito non dà la data vera (Marktplaats): created_at è solo "quando l'abbiamo visto".
     date_known: bool = True
+    # Solo per i forum: text = testo in cui cercare le parole, excerpt = testo da mostrare,
+    # header = titolo del messaggio se non è un annuncio nuovo ("2 risposte nuove").
+    text: str = ""
+    excerpt: str = ""
+    header: str = ""
 
     @property
     def price_text(self) -> str:

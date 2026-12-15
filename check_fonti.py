@@ -11,18 +11,20 @@ import asyncio
 import sys
 import time
 
+from matching import contains_phrase, normalize
+from models import Keyword
 from notifier import published_text
 from sources import SourceError
 from sources.base import QuotaExceeded
 from sources.aukro import AukroSource
 from sources.bazos import BazosSource
 from sources.catawiki import CatawikiSource
+from sources.forum import ForumSource
 from sources.gumtree import GumtreeSource
 from sources.kleinanzeigen import KleinanzeigenSource
 from sources.marktplaats import MarktplaatsSource
 from sources.olx import OlxSource
 from sources.ricardo import RicardoSource
-from sources.rss import ForumSource, _Feed
 from sources.sbazar import SbazarSource
 from sources.vinted import VintedSource
 from sources.willhaben import WillhabenSource
@@ -51,7 +53,7 @@ async def check(key: str, term: str):
     t0 = time.monotonic()
     try:
         # fetch e non _search: i forum leggono le sezioni intere, non una parola
-        listings = (await src.fetch([_Feed(term)])).listings
+        listings = (await src.fetch([Keyword(1, term, normalize(term), 0.0)])).listings
     except QuotaExceeded as exc:
         print(f"BLOCCATO: {exc}")
         return
@@ -64,6 +66,9 @@ async def check(key: str, term: str):
     finally:
         await src.client.aclose()
     print(f"{len(listings)} annunci in {time.monotonic() - t0:.2f} s")
+    if isinstance(src, ForumSource):  # i forum danno le sezioni intere: mostra solo ciò che interessa
+        listings = [x for x in listings if contains_phrase(term, x.title, x.text)]
+        print(f"{len(listings)} contengono {term!r} nel titolo o nel testo")
     for item in listings[:5]:
         when = published_text(item) or "data non fornita dal sito"
         print(f"- {item.title} | {item.price_text} | {item.location} | {when}\n  {item.url}")
