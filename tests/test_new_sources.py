@@ -1,0 +1,342 @@
+"""Fonti aggiunte il 2026-12-15. Le risposte sono finte ma copiano la forma di quelle vere."""
+
+import json
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+import config
+from monitor import Monitor
+from sources import QuotaExceeded, SourceError, registry
+from sources.aukro import AukroSource
+from sources.bazos import BazosSource, split_title
+from sources.catawiki import CatawikiSource
+from sources.common import FirstSeenClock, SortedClock, json_after, next_stream
+from sources.ebay import EbayAuth, EbaySource
+from sources.ricardo import RicardoSource
+from sources.rss import ForumSource, parse_feed
+from sources.sbazar import SbazarSource
+from sources.vinted import VintedSource
+from sources.willhaben import WillhabenSource
+from tests.helpers import FakeEbay, FakeNotifier, add_old_keyword, ebay_item, patch_config, temp_storage
+
+
+class KW:
+    def __init__(self, term):
+        self.term = term
+
+
+TERM = [KW("ferrari f40")]
+RECENT = datetime.now(timezone.utc) - timedelta(minutes=1)
+
+
+def flight(payload: str) -> str:
+    """Pagina Next.js "nuova": il testo è spezzato in due pezzi, come fanno i siti veri."""
+    half = len(payload) // 2
+    parts = "".join(f"<script>self.__next_f.push([1,{json.dumps(p)}])</script>" for p in (payload[:half], payload[half:]))
+    return f"<html><body>{parts}</body></html>"
+
+
+def willhaben_page(ads):
+    data = {"props": {"pageProps": {"searchResult": {"advertSummaryList": {"advertSummary": ads}}}}}
+    return f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script></html>'
+
+
+def willhaben_ad(ad_id="1", title="Bburago Ferrari F40 1/24", **extra):
+    values = {"HEADING": title, "PRICE/AMOUNT": "25.0", "PUBLISHED": "1797336870000",
+              "PUBLISHED_String": "2026-12-15T13:14:30Z", "SEO_URL": f"kaufen-und-verkaufen/d/x-{ad_id}/",
+              "LOCATION": "Baden", "ORGID": "99", **extra}
+    return {"id": ad_id, "description": title,
+            "attributes": {"attribute": [{"name": k, "values": [v]} for k, v in values.items()]},
+            "advertImageList": {"advertImage": [{"referenceImageUrl": f"https://cache.willhaben.at/{ad_id}.jpg"}]}}
+
+
+def ricardo_page(items):
+    return flight('x:["$",{"results":{"articles":' + json.dumps(items) + ',"totalArticlesCount":2}}]')
+
+
+def ricardo_item(item_id="10", **extra):
+    return {"id": item_id, "title": "Ferrari F40  1:43", "image": "https://img.ricardostatic.ch/images/a/t_265x200/b",
+            "hasBuyNow": True, "hasAuction": False, "buyNowPrice": 30.5, "bidPrice": None, "bidsCount": 0,
+            "startDate": "2026-12-15T07:16:00Z", "creationDate": "2026-12-15T07:10:00Z", "sellerId": "4",
+            "shipping": [{"key": "get_by_buyer", "city": "Muri AG"}], **extra}
+
+
+def vinted_page(items):
+    entries = [{"id": i["id"], "productItem": i} for i in items]
+    return flight('x:["$",{"items":{"items":' + json.dumps(entries) + ',"pagination":{}}}]')
+
+
+def vinted_item(item_id, title="Ferrari F40 Burago"):
+    return {"id": item_id, "title": title, "url": f"/items/{item_id}-ferrari", "user": {"id": 5},
+            "price": {"amount": "7.00", "currencyCode": "EUR"}, "photos": [{"url": f"https://images1.vinted.net/{item_id}.webp"}]}
+
+
+def aukro_page(items, sort="startingTime"):
+    state = {"aukCache": {"altro": {"b": {}}, "POST/api/offers/searchItemsCommon?x": {
+        "b": {"content": items, "resultReport": {"sort": sort}}}}}
+    return f'<html><script id="ng-state" type="application/json">{json.dumps(state)}</script></html>'
+
+
+def aukro_item(item_id=7, **extra):
+    return {"itemId": item_id, "itemName": "LEGO Ferrari F40", "seoUrl": "lego-ferrari-f40", "auction": True,
+            "buyNowActive": False, "buyNowPrice": {"amount": 0, "currency": "CZK"}, "price": {"amount": 579, "currency": "CZK"},
+            "titleImageUrl": "https://cdn.aukro.cz/images/sk1/thumbnail/a.jpeg", "buyersCountRelative": 7,
+            "startingTime": "2026-12-14T22:21:00.132+01:00", "sellerLogin": "m", "location": "Praha", **extra}
+
+
+def rss(*items, doctype=""):
+    body = "".join(f"<item><title>{t}</title><link>{u}</link><description><![CDATA[{d}]]></description>"
+                   f"<pubDate>{p}</pubDate></item>" for t, u, d, p in items)
+    return f'<?xml version="1.0" encoding="utf-8"?>\n{doctype}<rss version="2.0"><channel><title>x</title>{body}</channel></rss>'
+
+
+PUB = "Tue, 15 Dec 2026 15:51:34 +0100"
+
+
+class SourceCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.patcher = patch_config(REQUEST_STAGGER_SECONDS=(0, 0))
+        self.patcher.start()
+        self.calls, self.body, self.status = [], "", 200
+
+    async def asyncTearDown(self):
+        self.patcher.stop()
+
+    def client(self):
+        def handler(request):
+            self.calls.append(request)
+            if isinstance(self.body, (dict, list)):
+                return httpx.Response(self.status, json=self.body)
+            return httpx.Response(self.status, text=self.body)
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def read(self, src):
+        return (await src.fetch(TERM)).listings
+
+
+class WillhabenTest(SourceCase):
+    async def test_fields(self):
+        self.body = willhaben_page([willhaben_ad()])
+        item = (await self.read(WillhabenSource(self.client())))[0]
+        self.assertEqual((item.item_key, item.price, item.currency), ("willhaben:1", 25.0, "EUR"))
+        self.assertEqual(item.url, "https://www.willhaben.at/iad/kaufen-und-verkaufen/d/x-1/")
+        self.assertEqual(item.images, ["https://cache.willhaben.at/1.jpg"])
+        # Usa i millisecondi, non la stringa che finge di essere UTC.
+        self.assertEqual(item.created_at, datetime(2026, 12, 15, 12, 14, 30, tzinfo=timezone.utc))
+        self.assertEqual(dict(self.calls[0].url.params), {"keyword": "ferrari f40", "sort": "1"})
+
+    async def test_no_price_and_no_results(self):
+        self.body = willhaben_page([willhaben_ad(**{"PRICE/AMOUNT": ""})])
+        src = WillhabenSource(self.client())
+        self.assertIsNone((await self.read(src))[0].price)
+        self.body = willhaben_page([])
+        self.assertEqual(await self.read(src), [])
+
+
+class RicardoTest(SourceCase):
+    async def test_fields(self):
+        self.body = ricardo_page([ricardo_item(), ricardo_item("11", hasBuyNow=False, hasAuction=True, bidPrice=9, bidsCount=2)])
+        buy, auction = await self.read(RicardoSource(self.client()))
+        self.assertEqual((buy.item_key, buy.title, buy.price, buy.currency), ("ricardo:10", "Ferrari F40 1:43", 30.5, "CHF"))
+        self.assertEqual((buy.url, buy.location), ("https://www.ricardo.ch/de/a/10/", "Muri AG"))
+        self.assertIn("/t_1000x750/", buy.images[0])
+        self.assertEqual((auction.price, auction.is_auction, auction.bid_count), (9.0, True, 2))
+        self.assertEqual(self.calls[0].url.raw_path, b"/de/s/ferrari%20f40?sort=newest")
+
+    async def test_relisted_item_keeps_the_old_date(self):
+        self.body = ricardo_page([ricardo_item(creationDate="2026-09-28T13:58:00Z")])
+        self.assertEqual((await self.read(RicardoSource(self.client())))[0].created_at.month, 9)
+
+    async def test_404_means_no_results(self):
+        self.status = 404
+        self.assertEqual(await self.read(RicardoSource(self.client())), [])
+
+
+class CatawikiTest(SourceCase):
+    async def test_fields(self):
+        self.body = {"total": 1, "lots": [{"id": 5, "title": "Ferrari F40", "url": "https://www.catawiki.com/en/l/5-x",
+                                           "originalImageUrl": "https://assets/x.jpg",
+                                           "biddingStartTime": "2026-12-12T11:00:00+00:00"}]}
+        item = (await self.read(CatawikiSource(self.client())))[0]
+        self.assertEqual((item.item_key, item.url), ("catawiki:5", "https://www.catawiki.com/it/l/5-x"))
+        self.assertTrue(item.is_auction)
+        self.assertEqual(item.price_text, "n.d.")
+        self.assertEqual(item.created_at, datetime(2026, 12, 12, 11, tzinfo=timezone.utc))
+
+
+class VintedTest(SourceCase):
+    async def test_fields(self):
+        self.body = vinted_page([vinted_item(3)])
+        item = (await self.read(VintedSource(self.client())))[0]
+        self.assertEqual((item.item_key, item.price, item.url), ("vinted:3", 7.0, "https://www.vinted.it/items/3-ferrari"))
+        self.assertFalse(item.date_known)
+        self.assertEqual(dict(self.calls[0].url.params), {"search_text": "ferrari f40", "order": "newest_first"})
+
+    async def test_new_on_top_is_new_but_tail_is_old(self):
+        src = VintedSource(self.client())
+        self.body = vinted_page([vinted_item(i) for i in (30, 29, 28)])
+        self.assertTrue(all(x.created_at == FirstSeenClock.OLD for x in await self.read(src)))
+        # Esce il 31, il 29 viene venduto e in fondo risale il vecchio 27.
+        self.body = vinted_page([vinted_item(i) for i in (31, 30, 28, 27)])
+        dates = {x.item_key: x.created_at for x in await self.read(src)}
+        self.assertGreater(dates["vinted:31"], RECENT)
+        self.assertEqual(dates["vinted:27"], FirstSeenClock.OLD)
+
+    async def test_no_results(self):
+        self.body = vinted_page([])
+        self.assertEqual(await self.read(VintedSource(self.client())), [])
+
+
+class AukroTest(SourceCase):
+    async def test_fields(self):
+        self.body = aukro_page([aukro_item(), aukro_item(8, buyNowActive=True, buyNowPrice={"amount": 600, "currency": "CZK"})])
+        auction, buy = await self.read(AukroSource(self.client()))
+        self.assertEqual((auction.price_text, auction.item_key), ("579,00 CZK (asta, 7 offerte)", "aukro:7"))
+        self.assertEqual((buy.price, buy.is_auction, buy.url), (600.0, False, "https://aukro.cz/lego-ferrari-f40-8"))
+        self.assertIn("/730x548/", buy.images[0])
+        self.assertEqual(self.calls[0].url.params["sort"], "startingTime:DESC")
+
+
+class SbazarTest(SourceCase):
+    async def test_fields(self):
+        self.body = {"results": [{"id": 9, "name": "Ferrari F40", "seo_name": "9-ferrari-f40", "price": 300,
+                                  "create_date": "2026-12-11T21:48:38", "locality": {"municipality": "Most"}, "user": {"id": 1}},
+                                 {"id": 10, "name": "Ferrari F40 b", "seo_name": "10-x", "price": 0, "create_date": None}]}
+        first, second = await self.read(SbazarSource(self.client()))
+        self.assertEqual((first.url, first.price_text), ("https://www.sbazar.cz/inzerat/9-ferrari-f40", "300,00 CZK"))
+        self.assertEqual(first.created_at.utcoffset(), timedelta(hours=1))
+        self.assertIsNone(second.price)
+
+
+class BazosTest(SourceCase):
+    def test_split_title(self):
+        self.assertEqual(split_title("BMW M1 1:18 werk83: 1 400"), ("BMW M1 1:18 werk83", 1400.0))
+        self.assertEqual(split_title("Ferrari F40: Dohodou"), ("Ferrari F40", None))
+        self.assertEqual(split_title("Ferrari: modely a knihy"), ("Ferrari: modely a knihy", None))
+
+    async def test_fields(self):
+        self.body = rss(("LEGO Ferrari F40: 399", "https://deti.bazos.cz/inzerat/227794763/lego.php",
+                         '<img src="https://www.bazos.cz/img/1/763/227794763.jpg" />testo', PUB))
+        item = (await self.read(BazosSource(self.client())))[0]
+        self.assertEqual((item.item_key, item.title, item.price), ("bazos:227794763", "LEGO Ferrari F40", 399.0))
+        self.assertEqual(item.images, ["https://www.bazos.cz/img/1/763/227794763.jpg"])
+        self.assertEqual(item.created_at.hour, 15)
+
+    async def test_no_results(self):
+        self.body = rss()
+        self.assertEqual(await self.read(BazosSource(self.client())), [])
+
+
+class ForumTest(SourceCase):
+    def fc(self, *ids):
+        return rss(*((f"F40 wheels {i}", f"https://www.ferrarichat.com/forum/threads/f40-wheels.{i}/", "", PUB) for i in ids))
+
+    async def test_ferrarichat_bumped_thread_is_not_new(self):
+        src = ForumSource("ferrarichat", self.client())
+        self.body = self.fc(100, 98)
+        first = await self.read(src)
+        self.assertEqual(len(self.calls), len(config.RSS_SITES["ferrarichat"]["feeds"]))
+        self.assertEqual(src.requests_per_cycle(TERM * 3), len(self.calls))
+        self.assertTrue(all(x.created_at == FirstSeenClock.OLD for x in first))
+        self.assertTrue(first[0].title.endswith("[Ferrari in vendita]"))
+        self.body = self.fc(101, 100, 50)  # 50 è una vecchia discussione tornata in cima
+        dates = {x.item_key: x.created_at for x in await self.read(src)}
+        self.assertGreater(dates["ferrarichat:101"], RECENT)
+        self.assertEqual(dates["ferrarichat:50"], FirstSeenClock.OLD)
+        again = {x.item_key: x.created_at for x in await self.read(src)}
+        self.assertEqual(again["ferrarichat:101"], dates["ferrarichat:101"])
+
+    async def test_ferrarista_uses_feed_date(self):
+        self.body = rss(("F355 GTS", "https://www.ferrarista.club/ferrari-forum/forums/topic/23858-f355/", "", PUB))
+        item = (await self.read(ForumSource("ferrarista", self.client())))[0]
+        self.assertEqual((item.item_key, item.created_at.hour), ("ferrarista:23858", 15))
+
+    def test_web_page_instead_of_feed(self):
+        with self.assertRaises(SourceError):
+            parse_feed("x", "<!DOCTYPE html><html><title>Just a moment...</title></html>")
+
+
+class CommonTest(SourceCase):
+    SOURCES = (WillhabenSource, RicardoSource, CatawikiSource, VintedSource, AukroSource, SbazarSource, BazosSource,
+               lambda c: ForumSource("ferrarichat", c), lambda c: ForumSource("ferrarista", c))
+
+    async def test_block_stops_the_source(self):
+        for status in (403, 429):
+            self.status = status
+            for make in self.SOURCES:
+                src = make(self.client())
+                with self.subTest(src.name), self.assertRaises(QuotaExceeded) as ctx:
+                    await src.fetch(TERM)
+                self.assertEqual(ctx.exception.status, status)
+
+    async def test_challenge_page_with_200_is_an_error(self):
+        self.body = "<!DOCTYPE html><html><title>Just a moment...</title></html>"
+        for make in self.SOURCES:
+            src = make(self.client())
+            with self.subTest(src.name), self.assertRaises(SourceError):
+                await src.fetch(TERM)
+
+    async def test_honest_user_agent(self):
+        for make in self.SOURCES:
+            src = make(None)
+            self.assertEqual(src.client.headers["User-Agent"], config.MONITOR_USER_AGENT)
+            await src.client.aclose()
+
+    def test_next_stream_and_json_after(self):
+        text = next_stream(flight('a:{"articles":[{"t":"caffè \\"x\\""}]}'))
+        self.assertEqual(json_after(text, '"articles":'), [{"t": 'caffè "x"'}])
+        self.assertIsNone(json_after(text, '"manca":'))
+
+    def test_sorted_clock_all_new(self):
+        clock = SortedClock()
+        clock.stamp("a", [1])
+        self.assertGreater(clock.stamp("a", [3, 2])[2], RECENT)
+
+    async def test_registry_every_new_source_can_be_switched_off(self):
+        off = {f"{n}_ENABLED": False for n in ("WILLHABEN", "RICARDO", "CATAWIKI", "VINTED", "BAZOS", "AUKRO", "SBAZAR")}
+        off["RSS_SITES"] = {k: {**v, "enabled": False} for k, v in config.RSS_SITES.items()}
+        new = {"willhaben", "ricardo", "catawiki", "vinted", "bazos", "aukro", "sbazar", "ferrarichat", "ferrarista"}
+        async with httpx.AsyncClient() as client:
+            built = registry.build_sources(client)
+            self.assertLessEqual(new, set(built.sources))
+            for src in built.sources.values():
+                if src.id in new:
+                    self.assertIn(src.group, config.GROUP_INTERVALS)
+                    self.assertIn(src.group, config.GROUP_NAMES)
+            with patch_config(**off):
+                self.assertFalse(new & set(registry.build_sources(client).sources))
+
+    async def test_monitor_notifies_only_the_new_one(self):
+        store = temp_storage()
+        add_old_keyword(store, "ferrari f40")
+        src, notifier = ForumSource("ferrarichat", self.client()), FakeNotifier()
+        mon = Monitor(store, notifier, {src.id: src})
+        fc = ForumTest.fc
+        self.body = fc(self, 100)
+        await mon.run_cycle("ferrarichat")
+        self.assertEqual(notifier.sent, [])
+        self.body = fc(self, 101, 100)
+        await mon.run_cycle("ferrarichat")
+        # Il titolo dice solo "F40 wheels": "ferrari" arriva dall'etichetta della sezione.
+        self.assertEqual([x[0].item_key for x in notifier.sent], ["ferrarichat:101"])
+
+
+class EbayWorldTest(SourceCase):
+    async def test_uses_us_market_without_country_filter_and_drops_covered_countries(self):
+        fake = FakeEbay({"EBAY_US": [ebay_item(1, "F40", origin="EBAY_US", country="JP"),
+                                     ebay_item(2, "F40", origin="EBAY_US", country="US"),
+                                     ebay_item(3, "F40", origin="EBAY_DE", country="DE")]})
+        client = fake.client()
+        src = EbaySource("EBAY_WORLD", EbayAuth(client, "id", "secret"), client)
+        listings = await self.read(src)
+        self.assertEqual([x.item_key for x in listings], ["ebay:1"])
+        self.assertEqual((listings[0].source, listings[0].origin), ("EBAY_WORLD", "EBAY_US"))
+        market, params = fake.searches[0]
+        self.assertEqual(market, "EBAY_US")
+        self.assertNotIn("filter", params)
+
+
+if __name__ == "__main__":
+    unittest.main()

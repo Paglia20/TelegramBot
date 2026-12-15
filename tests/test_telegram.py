@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import time
 import unittest
 
 import config
@@ -34,8 +35,8 @@ class FakeQuery:
         self.data = data
         self.edits = []
 
-    async def answer(self):
-        pass
+    async def answer(self, text=None, show_alert=False):
+        self.notice = text
 
     async def edit_message_text(self, text, **kwargs):
         self.edits.append((text, kwargs))
@@ -241,16 +242,100 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         await ui.cmd_includi(FakeUpdate(self.chat), self.ctx(["cover"]))
         self.assertEqual([t for _, t in self.store.excludes()], ["custodia"])
 
-    async def test_timer(self):
-        query = await self.press("ts:60")
-        self.assertEqual(self.store.interval, 60)
-        self.assertIn("Timer effettivo", query.edits[-1][0])
-        await self.press("tc")
-        await ui.on_text(FakeUpdate(self.chat, text="5"), self.ctx())
-        self.assertEqual(self.store.interval, config.MIN_INTERVAL_SECONDS)
-        await self.press("tc")
-        await ui.on_text(FakeUpdate(self.chat, text="abc"), self.ctx())
+    def use_groups(self):
+        for sid, src in self.monitor.sources.items():
+            src.group = "ebay_slow" if sid in ("EBAY_US", "EBAY_AU") else "ebay_fast"
+        site = self.monitor.sources["EBAY_IT"]
+        site.group, site.quota_group, site.name = "subito", None, "Subito.it"
+        self.store.add_keyword("rtx 4090")
+
+    @staticmethod
+    def buttons(query):
+        return {b.callback_data: b.text for row in query.edits[-1][1]["reply_markup"].inline_keyboard for b in row}
+
+    async def test_timer_command_sets_both_ebay_groups_only(self):
+        self.use_groups()
+        await ui.cmd_timer(FakeUpdate(self.chat), self.ctx(["900"]))
+        self.assertEqual(self.monitor.group_budget("ebay_fast").effective, 900)
+        self.assertEqual(self.monitor.group_budget("ebay_slow").effective, 900)
+        self.assertEqual(self.monitor.group_budget("subito").effective, 60)
+        await ui.cmd_timer(FakeUpdate(self.chat), self.ctx(["abc"]))
         self.assertIn("numero", self.chat.sent[-2][0])
+
+    async def test_frequency_of_one_group(self):
+        self.use_groups()
+        query = await self.press("f:subito")
+        self.assertIn("fs:600:subito", self.buttons(query))
+        query = await self.press("fs:600:subito")
+        self.assertEqual(self.monitor.group_budget("subito").effective, 600)
+        self.assertIn("10 min", query.notice)
+        await self.press("fs:0:subito")
+        self.assertEqual(self.monitor.group_budget("subito").effective, 60)
+        await self.press("fc:subito")
+        await ui.on_text(FakeUpdate(self.chat, text="450"), self.ctx())
+        self.assertEqual(self.monitor.group_budget("subito").effective, 450)
+
+    async def test_group_off_and_on_keeps_single_choices(self):
+        self.use_groups()
+        await self.press("mt:EBAY_FR")
+        query = await self.press("off:ebay_fast")
+        self.assertEqual({s.id for s in self.monitor.active_sources()}, {"EBAY_IT", "EBAY_US", "EBAY_AU"})
+        self.assertIn("on:ebay_fast", self.buttons(query))
+        await self.press("on:ebay_fast")
+        self.assertFalse(self.store.is_enabled("EBAY_FR"))
+        self.assertTrue(self.store.is_enabled("EBAY_DE"))
+
+    async def test_run_now_respects_pause_and_blocks(self):
+        self.use_groups()
+        woken = []
+        self.monitor.trigger = lambda group=None: woken.append(group)
+        self.assertIn("avviato", (await self.press("run:subito")).notice)
+        self.monitor.health["EBAY_IT"].blocked_status = 403
+        self.monitor.quota_pause_until["EBAY_IT"] = time.time() + 600
+        self.assertIn("senza insistere", (await self.press("run:subito")).notice)
+        self.store.paused = True
+        self.assertIn("in pausa", (await self.press("run")).notice)
+        self.assertEqual(woken, ["subito"])
+
+    async def test_block_is_visible_from_the_first_screen(self):
+        self.use_groups()
+        self.monitor.health["EBAY_IT"].blocked_status = 403
+        self.monitor.quota_pause_until["EBAY_IT"] = time.time() + 600
+        self.assertIn("Subito.it: <b>BLOCCATO dal sito (403)</b>", (await self.press("m")).edits[-1][0])
+        self.assertEqual(self.buttons(await self.press("gs"))["g:subito"], "Subito.it: BLOCCATO")
+
+    async def test_every_button_leads_somewhere(self):
+        self.use_groups()
+        self.store.add_exclude("cover")
+        self.store.insert_seen(make_listing("1", "RTX <4090>"), "fp", "rtx 4090")
+        actions = {"p", "run", "ka", "ea", "ui", "kd", "ed", "mt", "fs", "fc", "on", "off", "ud"}
+        seen, todo = set(), ["m"]
+        while todo:
+            data = todo.pop()
+            if data in seen:
+                continue
+            seen.add(data)
+            query = await self.press(data)
+            self.assertLessEqual(len(data.encode()), 64)
+            self.assertLess(len(query.edits[-1][0]), 4096)
+            self.assertIsNone(query.notice, data)
+            todo += [d for d in self.buttons(query) if d.split(":")[0] not in actions]
+        for expected in ("gs", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow"):
+            self.assertIn(expected, seen)
+
+    async def test_old_buttons_open_the_new_panel(self):
+        query = await self.press("ts:60")
+        self.assertIn("vecchio messaggio", query.notice)
+        self.assertIn("Monitor annunci", query.edits[-1][0])
+
+    async def test_guests_cannot_manage_people(self):
+        self.store.add_user(99, "Luca")
+        for data in ("u", "ui", "ud:99"):
+            update = FakeUpdate(FakeChat(chat_id=99), data=data)
+            await ui.on_button(update, self.ctx())
+            self.assertEqual(update.callback_query.edits, [])
+            self.assertEqual(update.effective_chat.sent, [])
+        self.assertTrue(self.store.is_user(99))
 
     async def test_markets_and_pause(self):
         await self.press("mt:EBAY_CH")
@@ -285,7 +370,7 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         await ui.cmd_dashboard(FakeUpdate(self.chat), self.ctx())
         self.assertIn("127.0.0.1:8765", self.chat.sent[-1][0])
         self.app.bot_data["dashboard"] = FakeDashboard(True)
-        await self.press("db")
+        await ui.cmd_dashboard(FakeUpdate(self.chat), self.ctx())
         text, kwargs = self.chat.sent[-1]
         self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].url, "https://m.example.com/login?t=abc")
         self.assertNotIn("login?t", text)

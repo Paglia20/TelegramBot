@@ -2,6 +2,7 @@ import asyncio
 import math
 import time
 import unittest
+from unittest import mock
 
 import config
 from monitor import Monitor
@@ -288,6 +289,20 @@ class CycleTest(unittest.IsolatedAsyncioTestCase):
         add_old_keyword(self.store, "RTX 4090")
         await self.monitor([FakeSource("EBAY_IT"), FakeSource("EBAY_DE")]).run_cycle()
         self.assertEqual(self.store.api_calls_today(), 2)
+
+    async def test_trigger_wakes_only_the_chosen_group(self):
+        add_old_keyword(self.store, "RTX 4090")
+        a, b = FakeSource("EBAY_IT"), FakeSource("EBAY_DE")
+        a.group, b.group = "uno", "due"
+        mon = self.monitor([a, b])
+        with mock.patch("monitor.MIN_GAP_BETWEEN_CYCLES", 0):
+            task = asyncio.create_task(mon.run_forever())
+            await asyncio.sleep(0.2)
+            mon.trigger("uno")
+            await asyncio.sleep(0.2)
+            mon.request_stop()
+            await task
+        self.assertEqual((a.calls, b.calls), (2, 1))
 
     async def test_run_forever_starts_and_stops(self):
         mon = self.monitor([FakeSource("EBAY_IT")])

@@ -58,25 +58,36 @@ Mentre il bot gira, apri http://127.0.0.1:8765 nel browser del computer dove gir
 - le parole, le esclusioni, gli ultimi annunci trovati e gli eventi recenti;
 - la coda delle notifiche non ancora consegnate (diventa rossa se è ferma da più di 10 minuti).
 
-Da lì puoi anche mettere in pausa, aggiungere o togliere parole ed esclusioni, accendere o spegnere fonti e cambiare il timer. Se la porta 8765 è occupata, cambiala con `DASHBOARD_PORT` nel `.env`.
+Da lì puoi anche mettere in pausa, aggiungere o togliere parole ed esclusioni, accendere o spegnere fonti. Le fonti sono divise in due riquadri, "Siti di annunci" ed "eBay": accanto a ogni sito o gruppo eBay trovi tra quanto parte il prossimo giro, la frequenza (modificabile), il pulsante per controllare subito e l'interruttore. Per i siti la frequenza in `config.py` è la più veloce ammessa; per eBay il limite dipende dalla quota. `/timer` su Telegram imposta insieme i due gruppi eBay. Se la porta 8765 è occupata, cambiala con `DASHBOARD_PORT` nel `.env`.
 
-### Dashboard dal telefono
+La dashboard web si apre solo da quel computer. Dal telefono si usa il pannello Telegram, qui sotto: ha gli stessi comandi e non espone nulla su internet.
 
-Metti in `DASHBOARD_PUBLIC_URL` l'indirizzo pubblico del server (per esempio quello del tunnel Cloudflare, quando il bot girerà su un Raspberry). Da quel momento /dashboard, o il bottone "Dashboard" in /menu, ti manda un link personale: vale 10 minuti, si usa una volta sola, e il browser con cui lo apri resta collegato per 30 giorni. Chi apre l'indirizzo senza link vede solo "accesso richiesto". /revoca_dashboard scollega tutti i browser. Usa sempre un indirizzo https.
+### Dashboard da un altro dispositivo (facoltativo, spento)
+
+Metti in `DASHBOARD_PUBLIC_URL` l'indirizzo pubblico del server (per esempio quello del tunnel Cloudflare, quando il bot girerà su un Raspberry). Da quel momento /dashboard ti manda un link personale: vale 10 minuti, si usa una volta sola, e il browser con cui lo apri resta collegato per 30 giorni. Chi apre l'indirizzo senza link vede solo "accesso richiesto". /revoca_dashboard scollega tutti i browser. Usa sempre un indirizzo https.
 
 ## Comandi Telegram e inviti
 
-/menu apre il pannello con i bottoni. Le scorciatoie:
+/menu apre il pannello a pulsanti, che funziona dovunque giri il bot (Mac o Raspberry). La prima schermata dice se il monitor è attivo e quali siti sono bloccati o in errore. Da lì:
+
+- **Siti** ed **eBay**: tocca una fonte per vederne lo stato e il prossimo controllo, controllarla subito, accenderla o spegnerla e cambiarne la frequenza. Per eBay puoi scegliere anche i singoli mercati.
+- **Parole** ed **Escluse**: aggiungi e togli.
+- **Frequenze**: tutte in una schermata.
+- **Ultimi annunci**, **Stato completo**, **Avvisi**: cosa ha trovato e cosa non va.
+- **Controlla tutto**, **Pausa**: valgono per tutte le fonti.
+- **Persone**: inviti e rimozioni, solo per il proprietario.
+
+Le scorciatoie:
 
 | Comando | Cosa fa |
 |---|---|
 | /aggiungi | aggiunge parole da monitorare (più parole separate da virgola) |
 | /rimuovi | toglie una parola |
 | /escludi, /includi | aggiunge o toglie parole da escludere |
-| /timer | imposta il ritmo di eBay |
-| /mercati | accende o spegne le fonti (Subito, mercati eBay, altre) |
+| /timer | vedi e cambia le frequenze; /timer 300 imposta insieme i gruppi eBay |
+| /mercati | gestisce tutte le fonti |
 | /stato | stato del monitor e consumo della quota eBay |
-| /dashboard, /revoca_dashboard | link alla dashboard, scollega i browser |
+| /dashboard, /revoca_dashboard | indirizzo della dashboard web, scollega i browser |
 | /invita, /utenti | crea un link d'invito, vedi e rimuovi le persone collegate |
 | /pausa, /riprendi | ferma e riprende il monitoraggio |
 | /annulla | annulla l'inserimento in corso |

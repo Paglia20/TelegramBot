@@ -60,6 +60,7 @@ async def on_startup(app: Application):
     notifier = Notifier(app.bot, lambda: telegram_ui.recipients(store), http=client)
     monitor = Monitor(store, notifier, sources, missing_credentials=missing)
     app.bot_data["monitor"] = monitor
+    app.bot_data["events"] = EVENTS
     await app.bot.set_my_commands(telegram_ui.COMMANDS)
     dashboard_line = ""
     if config.DASHBOARD_ENABLED:
@@ -67,8 +68,8 @@ async def on_startup(app: Application):
         try:
             await dashboard.start()
             app.bot_data["dashboard"] = dashboard
-            dashboard_line = ("\nDashboard: scrivi /dashboard per il link" if dashboard.is_public
-                              else f"\nDashboard: {dashboard.url}")
+            dashboard_line = ("\nDashboard web: scrivi /dashboard per il link" if dashboard.is_public
+                              else f"\nDashboard web, solo dal computer del bot: {dashboard.url}")
         except OSError as exc:
             log.error("Dashboard non avviata (porta %s occupata?): %s", config.DASHBOARD_PORT, exc)
     if config.TELEGRAM_CHAT_ID:

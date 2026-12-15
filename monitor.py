@@ -148,9 +148,15 @@ class Monitor:
             for s in self.sources.values()
         ]
 
-    def trigger(self):
+    def trigger(self, group: Optional[str] = None):
+        """Fa partire subito il prossimo controllo: di un solo gruppo, oppure di tutti."""
+        if group is not None:
+            self._wakes.setdefault(group, asyncio.Event()).set()
+            self.next_cycle_by_group.pop(group, None)
+            return
         for event in self._wakes.values():
             event.set()
+        self.next_cycle_by_group.clear()
 
     def request_stop(self):
         self._stopping = True
@@ -165,6 +171,43 @@ class Monitor:
 
     def pause_until(self, src) -> float:
         return self.quota_pause_until.get(getattr(src, "quota_group", None) or src.id, 0)
+
+    def source_state(self, sid: str, now: Optional[float] = None) -> str:
+        """disabled, blocked (403/429), quota, waiting, error oppure ok."""
+        h = self.health[sid]
+        if not self.store.is_enabled(sid):
+            return "disabled"
+        if h.blocked_status:
+            return "blocked"
+        if self.is_paused_by_quota(self.sources[sid], now):
+            return "quota"
+        if h.failures:
+            return "error"
+        return "ok" if h.last_ok else "waiting"
+
+    def fastest_interval(self, group: str) -> int:
+        """La frequenza più alta ammessa: dal ritmo in config.py per i siti, dalla quota per eBay."""
+        return max(group_settings(group)[0] or 0, self.group_budget(group).min_interval, config.MIN_INTERVAL_SECONDS)
+
+    def set_group_interval(self, group: str, seconds: int):
+        lowest = group_settings(group)[0] or config.MIN_INTERVAL_SECONDS
+        self.store.set_group_interval(group, max(lowest, min(config.MAX_INTERVAL_SECONDS, seconds)))
+        self.trigger(group)
+
+    def set_group_enabled(self, group: str, enabled: bool):
+        """Accende o spegne un gruppo. Riaccendendolo tornano solo le fonti che erano accese prima."""
+        ids = [s.id for s in self.sources.values() if source_group(s) == group]
+        on = [sid for sid in ids if self.store.is_enabled(sid)]
+        if enabled:
+            wanted = set(self.store.group_memory(group)) & set(ids) or set(ids)
+            for sid in ids:
+                if sid in wanted and sid not in on:
+                    self.store.toggle_market(sid)
+            self.trigger(group)
+        elif on:
+            self.store.remember_group(group, on)
+            for sid in on:
+                self.store.toggle_market(sid)
 
     def active_sources(self, group: Optional[str] = None) -> list:
         disabled = self.store.disabled_sources()
@@ -196,7 +239,9 @@ class Monitor:
 
     def group_budget(self, group: str) -> Budget:
         fixed, share = group_settings(group)
-        requested = fixed if fixed else self.store.interval
+        requested = self.store.group_interval(group) or fixed or self.store.interval
+        if fixed:
+            requested = max(requested, fixed)  # il ritmo in config.py è il più veloce ammesso per quel sito
         return self._make_budget(self.active_sources(group), requested, share)
 
     async def run_forever(self):

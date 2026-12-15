@@ -3,7 +3,8 @@
 Uso:
   python check_fonti.py "ferrari f40"              (tutte le nuove fonti)
   python check_fonti.py "ferrari f40" olx          (solo una)
-Fonti: marktplaats, 2dehands, olx, kleinanzeigen, gumtree.
+Fonti: marktplaats, 2dehands, olx, kleinanzeigen, gumtree, willhaben, ricardo, catawiki, vinted,
+bazos, aukro, sbazar, ferrarichat, ferrarista. Per eBay usa check_ebay.py.
 Fa una ricerca vera per fonte e mostra i primi annunci letti.
 """
 import asyncio
@@ -13,10 +14,18 @@ import time
 from notifier import published_text
 from sources import SourceError
 from sources.base import QuotaExceeded
+from sources.aukro import AukroSource
+from sources.bazos import BazosSource
+from sources.catawiki import CatawikiSource
 from sources.gumtree import GumtreeSource
 from sources.kleinanzeigen import KleinanzeigenSource
 from sources.marktplaats import MarktplaatsSource
 from sources.olx import OlxSource
+from sources.ricardo import RicardoSource
+from sources.rss import ForumSource, _Feed
+from sources.sbazar import SbazarSource
+from sources.vinted import VintedSource
+from sources.willhaben import WillhabenSource
 
 BUILDERS = {
     "marktplaats": lambda: MarktplaatsSource("marktplaats"),
@@ -24,6 +33,15 @@ BUILDERS = {
     "olx": OlxSource,
     "kleinanzeigen": KleinanzeigenSource,
     "gumtree": GumtreeSource,
+    "willhaben": WillhabenSource,
+    "ricardo": RicardoSource,
+    "catawiki": CatawikiSource,
+    "vinted": VintedSource,
+    "bazos": BazosSource,
+    "aukro": AukroSource,
+    "sbazar": SbazarSource,
+    "ferrarichat": lambda: ForumSource("ferrarichat"),
+    "ferrarista": lambda: ForumSource("ferrarista"),
 }
 
 
@@ -32,7 +50,8 @@ async def check(key: str, term: str):
     print(f"\n=== {src.name} ===")
     t0 = time.monotonic()
     try:
-        listings = await src._search(term)
+        # fetch e non _search: i forum leggono le sezioni intere, non una parola
+        listings = (await src.fetch([_Feed(term)])).listings
     except QuotaExceeded as exc:
         print(f"BLOCCATO: {exc}")
         return

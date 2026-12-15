@@ -6,8 +6,10 @@ gestione dei blocchi (403/429) e degli errori, orologio per i siti senza data.
 """
 
 import asyncio
+import json
 import logging
 import random
+import re
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -63,6 +65,68 @@ class FirstSeenClock:
         self._known = {t: v for t, v in self._known.items() if t in terms}
 
 
+class SortedClock(FirstSeenClock):
+    """Come FirstSeenClock, per elenchi ordinati dal più recente (Vinted).
+
+    Quando un annuncio viene venduto o cancellato, in fondo alla pagina ne "risale" uno vecchio
+    mai visto prima. Non è una novità: tutto ciò che sta sotto l'ultimo annuncio già noto è vecchio.
+    """
+
+    def stamp(self, term: str, ids: list) -> dict:
+        known = self._known.get(term)
+        if known:
+            positions = [i for i, item_id in enumerate(ids) if item_id in known]
+            if positions:
+                for item_id in ids[positions[-1] + 1:]:
+                    known[item_id] = self.OLD
+        return super().stamp(term, ids)
+
+
+_NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+_NEXT_CHUNK = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
+
+
+def next_data(html: str) -> Optional[dict]:
+    """Dati di una pagina Next.js "classica" (Willhaben). None se mancano."""
+    m = _NEXT_DATA.search(html)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(1))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def next_stream(html: str) -> str:
+    """Dati di una pagina Next.js "nuova" (Ricardo, Vinted): tanti pezzi di testo da ricucire."""
+    parts = []
+    for chunk in _NEXT_CHUNK.findall(html):
+        try:
+            parts.append(json.loads(chunk))
+        except ValueError:
+            continue
+    return "".join(parts)
+
+
+def json_after(text: str, marker: str):
+    """Legge il valore JSON che inizia subito dopo marker. None se non c'è o non è leggibile."""
+    i = text.find(marker)
+    if i < 0:
+        return None
+    try:
+        return json.JSONDecoder().raw_decode(text, i + len(marker))[0]
+    except ValueError:
+        return None
+
+
+def iso_date(value) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
 class KeywordSource(Source):
     """Fonte che fa una ricerca per ogni parola chiave."""
 
@@ -76,9 +140,12 @@ class KeywordSource(Source):
     def requests_per_cycle(self, keywords: list) -> int:
         return len(keywords)
 
-    async def get(self, url: str, params: Optional[dict] = None, as_json: bool = True):
+    async def get(self, url: str, params: Optional[dict] = None, as_json: bool = True, empty_on: tuple = ()):
+        """empty_on: codici HTTP che per questo sito vogliono dire "nessun risultato" (ritorna None)."""
         async with self._sem:
             resp = await self.client.get(url, params=params)
+        if resp.status_code in empty_on:
+            return None
         if resp.status_code in (403, 429):
             retry = float(resp.headers.get("Retry-After", 0) or 0) or self.block_pause
             raise QuotaExceeded(f"{self.name} ha risposto {resp.status_code}: pausa", retry, resp.status_code)

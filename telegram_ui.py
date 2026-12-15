@@ -1,23 +1,21 @@
 import hashlib
-import html
 import logging
 import secrets
 import time
-from datetime import datetime
 
-from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 import config
 from matching import split_terms
-from sources.ebay import get_rate_limits
+from monitor import group_name, source_group
+from telegram_panel import (BTN, _fmt_seconds, _monitor, _store, is_ebay, next_text, view_ebay, view_events,
+                            view_excludes, view_frequency, view_group, view_keywords, view_main, view_members,
+                            view_recent, view_sites, view_sources, view_status, view_timer, view_users)
 
 log = logging.getLogger(__name__)
-
-BTN = InlineKeyboardButton
-BACK = [BTN("Indietro", callback_data="m")]
 
 COMMANDS = [
     BotCommand("menu", "Apri il pannello di controllo"),
@@ -25,10 +23,10 @@ COMMANDS = [
     BotCommand("rimuovi", "Rimuovi una parola monitorata"),
     BotCommand("escludi", "Aggiungi parole da escludere"),
     BotCommand("includi", "Togli una parola dalle esclusioni"),
-    BotCommand("timer", "Imposta la frequenza di controllo in secondi"),
-    BotCommand("mercati", "Attiva o disattiva le fonti (Subito, mercati eBay)"),
-    BotCommand("stato", "Stato del monitor e consumo quota eBay"),
-    BotCommand("dashboard", "Link alla dashboard"),
+    BotCommand("timer", "Vedi e cambia le frequenze di controllo"),
+    BotCommand("mercati", "Gestisci tutte le fonti"),
+    BotCommand("stato", "Stato di tutte le fonti e quota eBay"),
+    BotCommand("dashboard", "Indirizzo della dashboard web, per il computer"),
     BotCommand("revoca_dashboard", "Scollega tutti i browser dalla dashboard"),
     BotCommand("invita", "Crea un link d'invito per un amico"),
     BotCommand("utenti", "Vedi e rimuovi le persone collegate"),
@@ -63,172 +61,18 @@ class AuthorizedChat(filters.MessageFilter):
         return is_authorized(self.store, message.chat.id)
 
 
-def _store(ctx):
-    return ctx.application.bot_data["store"]
-
-
-def _monitor(ctx):
-    return ctx.application.bot_data["monitor"]
-
-
-def _fmt_time(ts: float) -> str:
-    return datetime.fromtimestamp(ts).strftime("%d/%m %H:%M:%S") if ts else "mai"
-
-
-def _fmt_seconds(s: int) -> str:
-    return f"{s} s" if s < 120 else f"{s // 60} min {s % 60} s" if s % 60 else f"{s // 60} min"
-
-
-def view_main(ctx):
-    store = _store(ctx)
-    budget = _monitor(ctx).budget()
-    state = "in pausa" if store.paused else "attivo"
-    text = (
-        f"<b>Monitor annunci{' (eBay SANDBOX, dati finti)' if config.EBAY_SANDBOX else ''}</b>\n\n"
-        f"Stato: {state}\n"
-        f"Parole monitorate: {len(store.keywords())}\n"
-        f"Parole escluse: {len(store.excludes())}\n"
-        f"Fonti attive: {_enabled_count(ctx)} di {len(_monitor(ctx).catalog())}\n"
-        f"Persone collegate: {1 + len(store.users())}\n"
-        f"Controllo eBay ogni: {_fmt_seconds(budget.effective)}"
-        + (f"\nControllo Subito ogni: {_fmt_seconds(config.SUBITO_INTERVAL_SECONDS)}"
-           if "subito" in _monitor(ctx).sources else "")
-    )
-    kb = [
-        [BTN("Parole monitorate", callback_data="k"), BTN("Parole escluse", callback_data="e")],
-        [BTN("Timer", callback_data="t"), BTN("Fonti", callback_data="mk")],
-        [BTN("Stato", callback_data="s"), BTN("Riprendi" if store.paused else "Pausa", callback_data="p")],
-        [BTN("Dashboard", callback_data="db")],
-    ]
-    return text, InlineKeyboardMarkup(kb)
-
-
-def view_keywords(ctx):
-    items = _store(ctx).keywords()
-    lines = [f"- {html.escape(k.term)}" for k in items] or ["Nessuna parola. Aggiungine una."]
-    text = "<b>Parole monitorate</b>\n\n" + "\n".join(lines) + "\n\nTocca una parola per rimuoverla."
-    kb = [[BTN(f"Rimuovi: {k.term}"[:60], callback_data=f"kd:{k.id}")] for k in items]
-    kb.append([BTN("Aggiungi parola", callback_data="ka")])
-    kb.append(BACK)
-    return text, InlineKeyboardMarkup(kb)
-
-
-def view_excludes(ctx):
-    items = _store(ctx).excludes()
-    lines = [f"- {html.escape(t)}" for _, t in items] or ["Nessuna esclusione."]
-    text = (
-        "<b>Parole escluse</b>\n\n" + "\n".join(lines) +
-        "\n\nUn annuncio che contiene una di queste parole nel titolo viene ignorato, per tutte le ricerche. "
-        "Il confronto è per parola intera: 'cover' non blocca 'covers', aggiungi entrambe se servono."
-    )
-    kb = [[BTN(f"Rimuovi: {t}"[:60], callback_data=f"ed:{i}")] for i, t in items]
-    kb.append([BTN("Aggiungi esclusione", callback_data="ea")])
-    kb.append(BACK)
-    return text, InlineKeyboardMarkup(kb)
-
-
-def _budget_note(ctx) -> str:
-    b = _monitor(ctx).budget()
-    note = (
-        f"Timer impostato: {_fmt_seconds(b.requested)}\n"
-        f"Timer effettivo: {_fmt_seconds(b.effective)}\n"
-        f"Chiamate eBay per ciclo: {b.calls_per_cycle}\n"
-        f"Chiamate previste al giorno: {b.daily_calls} su {config.EBAY_DAILY_CALL_LIMIT}"
-    )
-    if b.effective > b.requested and b.min_interval >= b.requested:
-        note += (
-            f"\n\nCon {b.calls_per_cycle} chiamate per ciclo il limite giornaliero di eBay non basta per "
-            f"{_fmt_seconds(b.requested)}. Uso {_fmt_seconds(b.effective)}. Per scendere puoi disattivare "
-            "qualche mercato, ridurre le parole o chiedere a eBay più quota."
-        )
-    return note
-
-
-def view_timer(ctx):
-    text = "<b>Frequenza di controllo</b>\n\n" + _budget_note(ctx)
-    presets = [BTN(_fmt_seconds(s), callback_data=f"ts:{s}") for s in config.TIMER_PRESETS]
-    kb = [presets[i:i + 3] for i in range(0, len(presets), 3)]
-    kb.append([BTN("Valore personalizzato", callback_data="tc")])
-    kb.append(BACK)
-    return text, InlineKeyboardMarkup(kb)
-
-
-def _enabled_count(ctx) -> int:
-    disabled = _store(ctx).disabled_sources()
-    return sum(1 for s in _monitor(ctx).catalog() if s["id"] not in disabled)
-
-
-def view_markets(ctx):
-    disabled = _store(ctx).disabled_sources()
-    text = "<b>Fonti</b>\n\nTocca una fonte per attivarla o disattivarla."
-    kb = [
-        [BTN(f"[{' ' if s['id'] in disabled else 'x'}] {s['name']}", callback_data=f"mt:{s['id']}")]
-        for s in _monitor(ctx).catalog()
-    ]
-    kb.append(BACK)
-    return text, InlineKeyboardMarkup(kb)
-
-
-async def view_status(ctx):
-    store, monitor = _store(ctx), _monitor(ctx)
-    last = monitor.last
-    lines = ["<b>Stato</b>\n", f"Monitor: {'in pausa' if store.paused else 'attivo'}"]
-    if monitor.missing_credentials:
-        lines.append("Credenziali eBay mancanti: aggiungi EBAY_CLIENT_ID e EBAY_CLIENT_SECRET nel file .env")
-    lines.append(f"Ultimo ciclo: {_fmt_time(last.started_at)} ({last.duration:.1f} s)")
-    if last.skipped_reason:
-        lines.append(f"Ciclo saltato: {html.escape(last.skipped_reason)}")
-    else:
-        lines.append(
-            f"Annunci letti {last.fetched}, corrispondenze {last.matched}, "
-            f"notificati {last.notified}, doppioni {last.duplicates}"
-        )
-    lines.append("")
-    lines.append(_budget_note(ctx))
-    lines.append(f"Chiamate eBay oggi (conteggio locale, UTC): {store.api_calls_today()}")
-    auth = ctx.application.bot_data.get("ebay_auth")
-    if auth:
-        rate = await get_rate_limits(auth)
-        if rate:
-            reset = rate["reset"].astimezone().strftime("%d/%m %H:%M") if rate["reset"] else "?"
-            lines.append(f"Quota eBay reale: {rate['remaining']} rimaste su {rate['limit']}, azzeramento {reset}")
-    lines.append("\n<b>Fonti</b>")
-    disabled = store.disabled_sources()
-    for info in monitor.catalog():
-        mid = info["id"]
-        src = monitor.sources[mid]
-        h = monitor.health.get(mid)
-        if mid in disabled:
-            state = "disattivato"
-        elif h and h.blocked_status:
-            state = f"BLOCCATO dal sito (HTTP {h.blocked_status}), riprova dalle {_fmt_time(monitor.pause_until(src))}"
-        elif monitor.is_paused_by_quota(src):
-            state = "in pausa (limite o blocco del sito)"
-        elif h is None or (h.failures == 0 and not h.last_ok):
-            state = "in attesa del primo controllo"
-        elif h.failures == 0:
-            state = f"ok ({_fmt_time(h.last_ok)})"
-        else:
-            state = f"errore x{h.failures}: {html.escape(h.last_error[:120])}"
-        lines.append(f"{info['name']}: {state}")
-    outbox = store.outbox_stats()
-    if outbox["pending"]:
-        lines.append(f"\nNotifiche in coda per un errore di Telegram: {outbox['pending']} "
-                     f"(la più vecchia del {_fmt_time(outbox['oldest'])})")
-    lines.append(f"\nAnnunci nello storico: {store.seen_count()}")
-    return "\n".join(lines), InlineKeyboardMarkup([[BTN("Aggiorna", callback_data="s")], BACK])
-
-
 async def _show(update: Update, ctx, view, edit: bool):
     text, kb = await view(ctx) if view is view_status else view(ctx)
     if edit and update.callback_query:
         try:
-            await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                                          disable_web_page_preview=True)
         except BadRequest as exc:
             if "not modified" not in str(exc).lower():
                 raise
     else:
-        await update.effective_chat.send_message(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+        await update.effective_chat.send_message(text, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                                 disable_web_page_preview=True)
 
 
 def _add_keywords(ctx, text: str) -> str:
@@ -252,15 +96,39 @@ def _add_excludes(ctx, text: str) -> str:
     return ("Escluse: " + ", ".join(added)) if added else "Nessuna nuova esclusione."
 
 
-def _set_timer(ctx, raw: str) -> str:
+def _set_frequency(ctx, raw: str, gid: str = "") -> str:
+    """Frequenza di un gruppo, oppure di tutto eBay se gid è vuoto (/timer 120)."""
     try:
         seconds = int(float(raw.strip().lower().rstrip("s")))
-    except ValueError:
+    except (ValueError, OverflowError):
         return "Scrivi un numero di secondi, per esempio 120."
-    seconds = max(config.MIN_INTERVAL_SECONDS, min(config.MAX_INTERVAL_SECONDS, seconds))
-    _store(ctx).interval = seconds
-    _monitor(ctx).trigger()
-    return f"Timer impostato a {_fmt_seconds(seconds)}."
+    monitor = _monitor(ctx)
+    if gid:
+        monitor.set_group_interval(gid, seconds)
+        return f"{group_name(gid)}: ogni {_fmt_seconds(monitor.group_budget(gid).effective)}."
+    _store(ctx).interval = max(config.MIN_INTERVAL_SECONDS, min(config.MAX_INTERVAL_SECONDS, seconds))
+    groups = [g for g in monitor.groups() if is_ebay(monitor, g)]
+    for g in groups:
+        monitor.trigger(g)
+    return "\n".join(f"{group_name(g)}: ogni {_fmt_seconds(monitor.group_budget(g).effective)}" for g in groups) \
+        or "Nessun gruppo eBay configurato."
+
+
+def _run_now(ctx, gid: str = "") -> str:
+    """Fa partire subito un controllo e spiega cosa succede. Le pause dopo un blocco restano valide."""
+    monitor = _monitor(ctx)
+    if _store(ctx).paused:
+        return "Il monitoraggio è in pausa: premi prima Riprendi."
+    if not gid:
+        monitor.trigger()
+        return "Controllo avviato su tutte le fonti accese."
+    state = next_text(monitor, gid)
+    if state == "spento":
+        return f"{group_name(gid)} è spento: accendilo prima."
+    if state == "fermo":
+        return f"{group_name(gid)} è fermo dopo un blocco o per la quota: aspetto l'ora indicata, senza insistere."
+    monitor.trigger(gid)
+    return f"{group_name(gid)}: controllo avviato."
 
 
 async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -314,21 +182,8 @@ async def cmd_invita(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def view_users(ctx):
-    users = _store(ctx).users()
-    if users:
-        lines = [f"- {html.escape(u['name'])} (dal {datetime.fromtimestamp(u['added_at']).strftime('%d/%m/%Y')})"
-                 for u in users]
-        text = "<b>Persone collegate</b>\n\nOltre a te:\n" + "\n".join(lines) + "\n\nTocca un nome per rimuoverlo."
-    else:
-        text = "<b>Persone collegate</b>\n\nSolo tu. Usa /invita per creare un link d'invito."
-    kb = [[BTN(f"Rimuovi: {u['name']}"[:60], callback_data=f"ud:{u['chat_id']}")] for u in users]
-    return text, InlineKeyboardMarkup(kb) if kb else None
-
-
 async def cmd_utenti(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    text, kb = view_users(ctx)
-    await update.effective_chat.send_message(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+    await _show(update, ctx, view_users, edit=False)
 
 
 async def cmd_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -369,12 +224,12 @@ async def cmd_includi(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_timer(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if ctx.args:
-        await update.effective_chat.send_message(_set_timer(ctx, ctx.args[0]))
+        await update.effective_chat.send_message(_set_frequency(ctx, ctx.args[0]))
     await _show(update, ctx, view_timer, edit=False)
 
 
 async def cmd_mercati(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    await _show(update, ctx, view_markets, edit=False)
+    await _show(update, ctx, view_sources, edit=False)
 
 
 async def cmd_stato(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -389,8 +244,8 @@ async def send_dashboard_link(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if not dashboard.is_public:
         await chat.send_message(
-            f"La dashboard è aperta solo sul computer dove gira il bot: {dashboard.url}\n\n"
-            "Per aprirla da qui, quando il bot sarà su un server imposta DASHBOARD_PUBLIC_URL nel file .env.",
+            f"La dashboard web si apre solo dal browser del computer dove gira il bot: {dashboard.url}\n\n"
+            "Dal telefono usa /menu: ha gli stessi comandi.",
             disable_web_page_preview=True,
         )
         return
@@ -437,11 +292,19 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif awaiting == "ex":
         await update.effective_chat.send_message(_add_excludes(ctx, text))
         await _show(update, ctx, view_excludes, edit=False)
-    elif awaiting == "timer":
-        await update.effective_chat.send_message(_set_timer(ctx, text))
-        await _show(update, ctx, view_timer, edit=False)
+    elif awaiting and awaiting.startswith("freq:") and awaiting[5:] in _monitor(ctx).groups():
+        gid = awaiting[5:]
+        await update.effective_chat.send_message(_set_frequency(ctx, text, gid))
+        await _show(update, ctx, lambda c: view_group(c, gid), edit=False)
     else:
         await _show(update, ctx, view_main, edit=False)
+
+
+SCREENS = {
+    "m": view_main, "gs": view_sites, "ge": view_ebay, "mk": view_sources, "t": view_timer, "s": view_status,
+    "k": view_keywords, "e": view_excludes, "r": view_recent, "ev": view_events,
+}
+GROUP_SCREENS = {"g": view_group, "mk": view_members, "f": view_frequency}
 
 
 async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -449,67 +312,83 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat is None or not is_authorized(_store(ctx), update.effective_chat.id):
         await query.answer()
         return
-    data = query.data or ""
-    store = _store(ctx)
-    await query.answer()
     ctx.user_data.pop("awaiting", None)
+    data = query.data or ""
+    action, _, value = data.partition(":")
+    notice, view = _press(ctx, action, value, is_owner(update.effective_chat.id))
+    await query.answer(notice, show_alert=len(notice) > 60) if notice else await query.answer()
 
-    if data == "m":
-        await _show(update, ctx, view_main, edit=True)
-    elif data == "k":
-        await _show(update, ctx, view_keywords, edit=True)
-    elif data == "e":
-        await _show(update, ctx, view_excludes, edit=True)
-    elif data == "t":
-        await _show(update, ctx, view_timer, edit=True)
-    elif data == "mk":
-        await _show(update, ctx, view_markets, edit=True)
-    elif data == "s":
-        await _show(update, ctx, view_status, edit=True)
-    elif data == "p":
+    if action in ("ka", "ea", "fc"):
+        await update.effective_chat.send_message(_ask(ctx, action, value))
+    elif action == "ui" and is_owner(update.effective_chat.id):
+        await cmd_invita(update, ctx)
+    elif view is not None:
+        await _show(update, ctx, view, edit=True)
+    if action == "ud" and notice:
+        try:
+            await ctx.bot.send_message(int(value), "Il tuo accesso al monitor annunci è stato revocato.")
+        except TelegramError:
+            pass
+
+
+def _ask(ctx, action: str, value: str) -> str:
+    """Mette il bot in attesa di una risposta scritta."""
+    if action == "fc":
+        if value not in _monitor(ctx).groups():
+            return "Questa fonte non esiste più. Scrivi /menu."
+        ctx.user_data["awaiting"] = f"freq:{value}"
+        return (f"Ogni quanti secondi controllo {group_name(value)}? Scrivi un numero da "
+                f"{_monitor(ctx).fastest_interval(value)} a {config.MAX_INTERVAL_SECONDS}. /annulla per uscire.")
+    ctx.user_data["awaiting"] = "kw" if action == "ka" else "ex"
+    what = "monitorare" if action == "ka" else "escludere"
+    return f"Scrivi le parole da {what}, separate da virgola. /annulla per uscire."
+
+
+def _press(ctx, action: str, value: str, owner: bool):
+    """Esegue il pulsante. Restituisce (avviso breve, schermata da mostrare)."""
+    store, monitor = _store(ctx), _monitor(ctx)
+    if not value and action in SCREENS:
+        return "", SCREENS[action]
+    if action == "p":
         store.paused = not store.paused
         if not store.paused:
-            _monitor(ctx).trigger()
-        await _show(update, ctx, view_main, edit=True)
-    elif data == "db":
-        await send_dashboard_link(update, ctx)
-    elif data == "ka":
-        ctx.user_data["awaiting"] = "kw"
-        await update.effective_chat.send_message("Scrivi le parole da monitorare, separate da virgola. /annulla per uscire.")
-    elif data == "ea":
-        ctx.user_data["awaiting"] = "ex"
-        await update.effective_chat.send_message("Scrivi le parole da escludere, separate da virgola. /annulla per uscire.")
-    elif data == "tc":
-        ctx.user_data["awaiting"] = "timer"
-        await update.effective_chat.send_message(
-            f"Scrivi i secondi tra un controllo e l'altro ({config.MIN_INTERVAL_SECONDS}-{config.MAX_INTERVAL_SECONDS})."
-        )
-    elif data.startswith("kd:"):
-        store.remove_keyword(int(data[3:]))
-        await _show(update, ctx, view_keywords, edit=True)
-    elif data.startswith("ed:"):
-        store.remove_exclude(int(data[3:]))
-        await _show(update, ctx, view_excludes, edit=True)
-    elif data.startswith("ts:"):
-        _set_timer(ctx, data[3:])
-        await _show(update, ctx, view_timer, edit=True)
-    elif data.startswith("ud:"):
-        if not is_owner(update.effective_chat.id) or not data[3:].lstrip("-").isdigit():
-            return
-        removed_id = int(data[3:])
-        name = store.remove_user(removed_id)
-        text, kb = view_users(ctx)
-        await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
-        if name:
-            try:
-                await ctx.bot.send_message(removed_id, "Il tuo accesso al monitor annunci è stato revocato.")
-            except Exception:
-                pass
-    elif data.startswith("mt:"):
-        if data[3:] in _monitor(ctx).sources:
-            store.toggle_market(data[3:])
-            _monitor(ctx).trigger()
-        await _show(update, ctx, view_markets, edit=True)
+            monitor.trigger()
+        return "Monitoraggio in pausa." if store.paused else "Monitoraggio ripreso.", view_main
+    if action == "run" and not value:
+        return _run_now(ctx), view_main
+    if action == "u":
+        return ("", view_users) if owner else ("Solo il proprietario del bot può gestire le persone.", None)
+    if action == "ud":
+        name = store.remove_user(int(value)) if owner and value.lstrip("-").isdigit() else None
+        return (f"{name}: accesso tolto." if name else ""), (view_users if owner else None)
+    if action == "kd" and value.isdigit():
+        store.remove_keyword(int(value))
+        return "", view_keywords
+    if action == "ed" and value.isdigit():
+        store.remove_exclude(int(value))
+        return "", view_excludes
+    if action == "mt" and value in monitor.sources:
+        gid = source_group(monitor.sources[value])
+        enabled = store.toggle_market(value)
+        if enabled:
+            monitor.trigger(gid)
+        notice = f"{monitor.sources[value].name}: {'acceso' if enabled else 'spento'}."
+        return notice, lambda c: view_members(c, gid)
+    if action == "fs":
+        seconds, _, gid = value.partition(":")
+        if gid in monitor.groups() and seconds.isdigit():
+            return _set_frequency(ctx, seconds, gid), lambda c: view_group(c, gid)
+    if value in monitor.groups():
+        if action in GROUP_SCREENS:
+            return "", lambda c: GROUP_SCREENS[action](c, value)
+        if action in ("on", "off"):
+            monitor.set_group_enabled(value, action == "on")
+            return f"{group_name(value)}: {'acceso' if action == 'on' else 'spento'}.", lambda c: view_group(c, value)
+        if action == "run":
+            return _run_now(ctx, value), lambda c: view_group(c, value)
+    if action in ("ka", "ea", "fc", "ui"):
+        return "", None
+    return "Pulsante di un vecchio messaggio: ecco il pannello aggiornato.", view_main
 
 
 async def cmd_not_configured(update: Update, ctx: ContextTypes.DEFAULT_TYPE):

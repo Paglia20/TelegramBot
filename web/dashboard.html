@@ -111,7 +111,7 @@ a:hover { text-decoration: underline; }
 .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn svg { width: 15px; height: 15px; }
-.btn:focus-visible, .input:focus-visible, .seg button:focus-visible, .switch:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:focus-visible, .input:focus-visible, .select:focus-visible, .switch:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .summary { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 2fr); gap: 16px; margin-top: 24px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
@@ -146,7 +146,21 @@ a:hover { text-decoration: underline; }
 .rows > li:first-child { border-top: 0; }
 
 .market-name { font-weight: 550; }
-.market-code { color: var(--muted); font-size: 12px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.controls { display: flex; align-items: center; gap: 10px; flex: none; }
+.next { font-size: 12.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; min-width: 54px; }
+.select { height: 28px; width: 128px; padding: 0 6px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.select:hover { background: var(--surface-2); }
+.controls .icon-btn svg { width: 15px; height: 15px; }
+.controls .icon-btn:disabled { opacity: .35; cursor: default; }
+.group { border-top: 1px solid var(--border); }
+.group:first-child { border-top: 0; }
+.group-head { display: flex; align-items: center; gap: 12px; padding: 11px 0; }
+.group-open { flex: 1; min-width: 0; text-align: left; border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+.group-open .market-name::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 3px 9px; border-right: 1.7px solid var(--muted); border-bottom: 1.7px solid var(--muted); transform: rotate(45deg); }
+.group-open[aria-expanded="true"] .market-name::after { transform: rotate(225deg); margin-bottom: 0; }
+.group-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.group .rows { padding: 0 0 8px 16px; }
+.card-intro { margin: -4px 0 8px; }
 .market-main { flex: 1; min-width: 0; }
 .market-state { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
 .market-state svg { width: 14px; height: 14px; flex: none; }
@@ -171,18 +185,6 @@ a:hover { text-decoration: underline; }
 .icon-btn { width: 22px; height: 22px; border-radius: 50%; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--muted); flex: none; }
 .icon-btn:hover { background: var(--border); color: var(--text); }
 .icon-btn svg { width: 12px; height: 12px; }
-
-.seg { display: inline-flex; flex-wrap: wrap; gap: 6px; }
-.seg button { height: 32px; padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); cursor: pointer; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.seg button:hover { background: var(--surface-2); }
-.seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-.timer-row { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
-.timer-row .input { max-width: 120px; flex: none; }
-.timer-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
-.fact .k { color: var(--muted); font-size: 12px; }
-.fact .v { font-weight: 600; font-size: 15px; margin-top: 2px; }
-.note { margin-top: 12px; font-size: 12.5px; padding: 10px 12px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--warning-text); display: flex; gap: 8px; }
-.note svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
 
 .item-thumb { width: 52px; height: 52px; border-radius: var(--radius-sm); background: var(--surface-2); flex: none; object-fit: cover; border: 1px solid var(--border); }
 .item-main { flex: 1; min-width: 0; }
@@ -218,13 +220,41 @@ a:hover { text-decoration: underline; }
   .summary, .columns { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
-  .wrap, .top-inner { padding-left: 16px; padding-right: 16px; }
-  .tiles { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .tile { padding: 14px; min-height: 96px; }
+  /* Schermi stretti: prima le fonti, poi i numeri. Comandi grandi abbastanza per il dito. */
+  .wrap { padding: 0 12px 32px; display: flex; flex-direction: column; }
+  .columns { order: 1; margin-top: 12px; gap: 12px; }
+  .summary { order: 2; margin-top: 12px; gap: 12px; }
+  .stack { gap: 12px; }
+  .brand, .updated, .spacer { display: none; }
+  .top-inner { padding: 10px 12px; gap: 8px; flex-wrap: nowrap; }
+  .pill { flex: 1; min-width: 0; min-height: 40px; }
+  .pill > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn { height: 40px; }
+  #btn-run { width: 40px; padding: 0; flex: none; font-size: 0; gap: 0; }
+  #btn-run svg { width: 17px; height: 17px; }
+  .card-head { padding: 14px 14px 10px; }
+  .card-body { padding: 0 14px 14px; }
+  .card-pad { padding: 14px; }
+  .rows > li:has(.controls), .group-head { flex-wrap: wrap; gap: 8px 12px; }
+  .rows > li:has(.controls) .market-main, .group-open { flex-basis: 100%; }
+  .controls { width: 100%; }
+  .next { text-align: left; flex: 1; }
+  .select { height: 38px; width: 140px; font-size: 16px; }
+  .input { height: 40px; font-size: 16px; }
+  .controls .icon-btn { width: 38px; height: 38px; background: var(--surface-2); }
+  .controls .icon-btn svg { width: 17px; height: 17px; }
+  .chip { height: 36px; }
+  .chip .icon-btn { width: 30px; height: 30px; }
+  .switch { width: 46px; height: 28px; }
+  .switch::after { width: 22px; height: 22px; top: 3px; left: 3px; }
+  .switch[aria-checked="true"]::after { transform: translateX(18px); }
+  .tiles { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tile { padding: 14px; min-height: 0; }
   .tile .value { font-size: 22px; }
-  .hero-value { font-size: 44px; }
-  .updated { display: none; }
+  .hero-value { font-size: 32px; }
   .item-thumb { width: 44px; height: 44px; }
+  .events { max-height: 220px; }
+  .toast { left: 12px; right: 12px; bottom: 12px; max-width: none; }
 }
 </style>
 </head>
@@ -239,9 +269,9 @@ a:hover { text-decoration: underline; }
     <span class="pill neutral" id="status"><span>Connessione...</span></span>
     <div class="spacer"></div>
     <span class="updated" id="updated"></span>
-    <button class="btn" id="btn-run" type="button">
+    <button class="btn" id="btn-run" type="button" aria-label="Controlla tutto" title="Controlla tutto">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>
-      Controlla ora
+      Controlla tutto
     </button>
     <button class="btn primary" id="btn-pause" type="button">Pausa</button>
   </div>
@@ -263,11 +293,6 @@ a:hover { text-decoration: underline; }
     </div>
     <div class="tiles">
       <div class="card tile">
-        <div class="label">Prossimo controllo</div>
-        <div class="value" id="t-next">...</div>
-        <div class="sub" id="t-next-sub"></div>
-      </div>
-      <div class="card tile">
         <div class="label">Annunci notificati oggi</div>
         <div class="value" id="t-today">0</div>
         <div class="sub" id="t-today-sub"></div>
@@ -277,19 +302,24 @@ a:hover { text-decoration: underline; }
         <div class="value" id="t-dups">0</div>
         <div class="sub">stesso annuncio su più mercati</div>
       </div>
-      <div class="card tile">
-        <div class="label">Ultimo ciclo</div>
-        <div class="value" id="t-cycle">...</div>
-        <div class="sub" id="t-cycle-sub"></div>
-      </div>
     </div>
   </section>
 
   <div class="columns">
     <div class="stack">
       <section class="card">
-        <div class="card-head"><h2>Fonti</h2><span class="count" id="m-count"></span></div>
-        <div class="card-body"><ul class="rows" id="markets"></ul></div>
+        <div class="card-head"><h2>Siti di annunci</h2><span class="count" id="m-count"></span></div>
+        <div class="card-body">
+          <div class="sub card-intro">Ogni sito ha la sua frequenza e il suo prossimo controllo.</div>
+          <ul class="rows" id="sites"></ul>
+        </div>
+      </section>
+      <section class="card" id="ebay-card">
+        <div class="card-head"><h2>eBay</h2><span class="count" id="eb-count"></span></div>
+        <div class="card-body">
+          <div class="sub card-intro">Due gruppi, per restare nella quota giornaliera. Clicca sul nome per vedere i mercati.</div>
+          <div id="ebay-groups"></div>
+        </div>
       </section>
       <section class="card">
         <div class="card-head"><h2>Ultimi annunci notificati</h2><span class="count" id="r-count"></span></div>
@@ -319,23 +349,6 @@ a:hover { text-decoration: underline; }
         </div>
       </section>
       <section class="card">
-        <div class="card-head"><h2>Frequenza di controllo</h2></div>
-        <div class="card-body">
-          <div class="seg" id="presets" role="group" aria-label="Intervallo"></div>
-          <form class="timer-row" id="t-form">
-            <input class="input" id="t-input" type="number" inputmode="numeric" aria-label="Secondi personalizzati">
-            <span class="sub">secondi</span>
-            <button class="btn" type="submit">Imposta</button>
-          </form>
-          <div class="timer-facts">
-            <div class="fact"><div class="k">Effettivo</div><div class="v" id="f-eff">...</div></div>
-            <div class="fact"><div class="k">Minimo</div><div class="v" id="f-min">...</div></div>
-            <div class="fact"><div class="k">Chiamate a ciclo</div><div class="v" id="f-calls">...</div></div>
-          </div>
-          <div id="t-note"></div>
-        </div>
-      </section>
-      <section class="card">
         <div class="card-head"><h2>Eventi</h2>
           <div class="right"><label class="filter"><input type="checkbox" id="ev-filter"> Solo avvisi ed errori</label></div>
         </div>
@@ -350,6 +363,7 @@ a:hover { text-decoration: underline; }
 (() => {
   const POLL_MS = 5000;
   const ICONS = {
+    run: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>',
     good: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm3.3 5.2-3.8 4.2a.8.8 0 0 1-1.2 0L4.7 8.8a.8.8 0 1 1 1.1-1.1l1.1 1.1 3.2-3.6a.8.8 0 0 1 1.2 1Z"/></svg>',
     warning: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7 1.9a1.2 1.2 0 0 1 2 0l6.2 10.8A1.2 1.2 0 0 1 14.2 14.5H1.8a1.2 1.2 0 0 1-1-1.8L7 1.9ZM8 5.3a.8.8 0 0 0-.8.8v3a.8.8 0 0 0 1.6 0v-3a.8.8 0 0 0-.8-.8Zm0 7.3a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Z"/></svg>',
     serious: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 3.2a.8.8 0 0 1 .8.8v3.4a.8.8 0 0 1-1.6 0V5a.8.8 0 0 1 .8-.8Zm0 8.2a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8Z"/></svg>',
@@ -360,6 +374,8 @@ a:hover { text-decoration: underline; }
   };
   const $ = (id) => document.getElementById(id);
   const nf = new Intl.NumberFormat('it-IT');
+  const openGroups = new Set();
+  let selectAt = 0;
   let state = null, clockOffset = 0, busy = false, lastOk = 0;
 
   function el(tag, props = {}, ...children) {
@@ -495,67 +511,121 @@ a:hover { text-decoration: underline; }
     }
     $('q-reset').textContent = parts.join(' · ');
     const f = s.interval.daily_forecast;
-    $('q-forecast').textContent = `Consumo previsto ${nf.format(f)} al giorno con ${s.interval.calls_per_cycle} chiamate ogni ${dur(s.interval.effective)}`;
+    $('q-forecast').textContent = `Consumo previsto: circa ${nf.format(f)} al giorno`;
   }
 
   function renderTiles(s) {
-    const st = s.stats, lc = s.last_cycle;
+    const st = s.stats;
     $('t-today').textContent = nf.format(st.notified_today);
     $('t-today-sub').textContent = `${nf.format(st.notified_total)} in totale · ${nf.format(st.seen_total)} nello storico`;
     $('t-dups').textContent = nf.format(st.duplicates_today);
-    if (!lc.started_at) {
-      $('t-cycle').textContent = 'Nessuno';
-      $('t-cycle-sub').textContent = 'in attesa del primo controllo';
-    } else if (lc.skipped_reason) {
-      $('t-cycle').replaceChildren('Saltato');
-      $('t-cycle-sub').textContent = lc.skipped_reason + ' · ' + hhmm(lc.started_at);
-    } else {
-      $('t-cycle').replaceChildren(lc.duration.toLocaleString('it-IT', { maximumFractionDigits: 1 }), el('small', { text: ' s' }));
-      $('t-cycle-sub').textContent = `${nf.format(lc.fetched)} letti · ${lc.matched} ${lc.matched === 1 ? 'riscontro' : 'riscontri'} · ${lc.requests} chiamate · ${hhmm(lc.started_at)}`;
-    }
-    tick();
   }
 
+  // Conto alla rovescia di un gruppo: ogni gruppo di fonti ha il suo.
+  function nextText(g) {
+    if (!state || document.body.classList.contains('offline')) return 'n.d.';
+    if (!g.enabled) return 'spento';
+    if (state.paused) return 'in pausa';
+    if (g.markets.every(id => { const m = state.markets.find(x => x.id === id); return !m.enabled || m.state === 'blocked' || m.state === 'quota'; })) return 'fermo';
+    const left = g.next_cycle_at ? Math.max(0, Math.round(g.next_cycle_at - serverNow())) : 0;
+    return left ? `tra ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'in corso';
+  }
   function tick() {
     if (!state) return;
-    if (document.body.classList.contains('offline')) { $('t-next').textContent = 'n.d.'; return; }
-    const s = state, node = $('t-next'), sub = $('t-next-sub');
-    sub.textContent = s.interval.effective > s.interval.requested
-      ? `ogni ${dur(s.interval.effective)} (impostato ${dur(s.interval.requested)})`
-      : `ogni ${dur(s.interval.effective)}`;
-    if (s.paused) { node.textContent = 'In pausa'; return; }
-    if (s.missing_credentials) { node.textContent = 'Fermo'; return; }
-    if (s.in_cycle || !s.next_cycle_at) { node.textContent = 'In corso'; return; }
-    const left = Math.max(0, Math.round(s.next_cycle_at - serverNow()));
-    node.textContent = left === 0 ? 'In corso' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    for (const node of document.querySelectorAll('[data-group]')) {
+      const g = state.groups.find(x => x.id === node.dataset.group);
+      if (g) node.textContent = nextText(g);
+    }
+  }
+  const PRESETS = [60, 120, 300, 600, 900, 1800, 3600];
+  function frequency(g) {
+    const current = Math.max(g.requested, g.fastest);
+    const values = [...new Set([g.fastest, current, ...PRESETS.filter(v => v > g.fastest && v <= g.slowest)])].sort((a, b) => a - b);
+    const using = () => { selectAt = Date.now(); };
+    return el('select', {
+      class: 'select', 'aria-label': 'Frequenza di ' + g.name, onfocus: using, onmousedown: using, onblur: () => { selectAt = 0; },
+      title: "Ogni quanto controllare, circa. La prima voce è la più veloce possibile.",
+      onchange: (ev) => {
+        const sec = Number(ev.target.value);
+        ev.target.blur();
+        // 0 = la più veloce ammessa: il bot la ricalcola se cambiano parole o mercati accesi.
+        act(() => api('POST', '/api/groups/' + g.id, { seconds: sec === g.fastest ? 0 : sec }), `${g.name}: ogni ${dur(sec)}`);
+      },
+    }, values.map(v => el('option', { value: v, selected: v === current, text: 'ogni ' + dur(v) })));
+  }
+  const toggle = (name, on, path) => el('button', {
+    class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': `${on ? 'Disattiva' : 'Attiva'} ${name}`,
+    onclick: () => act(() => api('POST', path, { enabled: !on }), `${name}: ${on ? 'disattivato' : 'attivato'}`),
+  });
+  function controls(g, sw) {
+    const next = nextText(g);
+    return el('div', { class: 'controls' },
+      el('span', { class: 'next', 'data-group': g.id, title: 'Prossimo controllo', text: next }),
+      g.enabled ? frequency(g) : null,
+      el('button', { class: 'icon-btn', type: 'button', disabled: !next.startsWith('tra'), title: 'Controlla ora',
+        'aria-label': 'Controlla ora ' + g.name, html: ICONS.run,
+        onclick: () => act(() => api('POST', `/api/groups/${g.id}/run`), g.name + ': controllo avviato') }),
+      sw);
   }
 
   const MARKET_STATE = {
     ok: ['good', 'Funziona'], blocked: ['critical', 'Bloccato dal sito'], error: ['critical', 'Errore'], waiting: ['neutral', 'In attesa del primo controllo'],
     disabled: ['neutral', 'Disattivato'], quota: ['serious', 'In pausa per quota'], unavailable: ['serious', 'Credenziali mancanti'],
   };
+  function marketRow(s, m, g) {
+    const [tone, label] = MARKET_STATE[m.state] || ['neutral', m.state];
+    const sw = toggle(m.name, m.enabled, '/api/markets/' + m.id);
+    let detail = label;
+    if (m.state === 'ok' && m.last_ok) detail += ' · ultimo controllo ' + hhmm(m.last_ok);
+    if (m.state === 'blocked') detail += ` (${m.blocked_status})` + (m.retry_at > s.now ? ' · riprova alle ' + hhmm(m.retry_at) : ' · riprova a breve');
+    if (m.state === 'error') detail += ` ${m.failures} volte di fila` + (m.next_try ? ' · riprova alle ' + hhmm(m.next_try) : '');
+    return el('li', {},
+      el('div', { class: 'market-main' },
+        el('div', { class: 'market-name', text: m.name }),
+        el('div', { class: 'market-state st-' + tone }, el('span', { html: ICONS[tone] }), el('span', { text: detail })),
+        m.state === 'error' && m.last_error ? el('div', { class: 'market-err', title: m.last_error, text: m.last_error }) : null),
+      g ? controls(g, sw) : sw);
+  }
+  // Riga riassuntiva di un gruppo eBay: se qualcosa non va si vede anche a gruppo chiuso.
+  function groupSummary(g, markets) {
+    const on = markets.filter(m => m.enabled);
+    const count = `${on.length} di ${markets.length} attivi`;
+    const bad = on.filter(m => m.state === 'error' || m.state === 'blocked');
+    if (!on.length) return ['neutral', 'Disattivato'];
+    if (bad.length) return ['critical', `${bad.length === 1 ? bad[0].name + ' ha un problema' : bad.length + ' mercati con problemi'} · ${count}`];
+    if (on.some(m => m.state === 'quota')) return ['serious', 'In pausa per quota · ' + count];
+    if (on.every(m => m.state === 'waiting')) return ['neutral', 'In attesa del primo controllo · ' + count];
+    return ['good', 'Funziona · ' + count];
+  }
   function renderMarkets(s) {
-    const on = s.markets.filter(m => m.enabled).length;
-    $('m-count').textContent = `${on} di ${s.markets.length} attivi`;
-    $('markets').replaceChildren(...s.markets.map(m => {
-      const [tone, label] = MARKET_STATE[m.state] || ['neutral', m.state];
-      let detail = label;
-      if (m.state === 'ok') detail += ` · ${m.last_matches} ${m.last_matches === 1 ? 'riscontro' : 'riscontri'}`;
-      if (m.state === 'ok' && m.last_ok) detail += ' · ultimo controllo ' + hhmm(m.last_ok);
-      if (m.state === 'ok' && m.last_requests > 1) detail += ` · ${m.last_requests} chiamate`;
-      if (m.state === 'blocked') detail += ` (${m.blocked_status})` + (m.retry_at > s.now ? ' · riprova alle ' + hhmm(m.retry_at) : ' · riprova a breve');
-      if (m.state === 'error') detail += ` ${m.failures} volte di fila` + (m.next_try ? ' · riprova alle ' + hhmm(m.next_try) : '');
-      const sw = el('button', {
-        class: 'switch', role: 'switch', 'aria-checked': String(m.enabled), 'aria-label': `${m.enabled ? 'Disattiva' : 'Attiva'} ${m.name}`,
-        onclick: () => act(() => api('POST', '/api/markets/' + m.id, { enabled: !m.enabled }), `${m.name} ${m.enabled ? 'disattivato' : 'attivato'}`),
-      });
-      return el('li', {},
-        el('div', { class: 'market-main' },
-          el('div', {}, el('span', { class: 'market-name', text: m.name }), el('span', { class: 'market-code', text: m.id })),
-          el('div', { class: 'market-state st-' + tone }, el('span', { html: ICONS[tone] }), el('span', { text: detail })),
-          m.state === 'error' && m.last_error ? el('div', { class: 'market-err', title: m.last_error, text: m.last_error }) : null),
-        sw);
+    // Un menu a tendina aperto si chiuderebbe a ogni ridisegno: aspettiamo la scelta.
+    if (Date.now() - selectAt < 20000) return;
+    const byId = Object.fromEntries(s.markets.map(m => [m.id, m]));
+    const count = (list) => `${list.filter(m => m.enabled).length} di ${list.length} attivi`;
+    const pairs = s.groups.filter(g => !g.ebay).flatMap(g => g.markets.map(id => [byId[id], g]));
+    $('m-count').textContent = count(pairs.map(([m]) => m));
+    $('sites').replaceChildren(...(pairs.length ? pairs.map(([m, g]) => marketRow(s, m, g))
+      : [el('li', {}, el('div', { class: 'empty', text: 'Nessun sito configurato.' }))]));
+
+    const ebay = s.groups.filter(g => g.ebay);
+    $('ebay-card').hidden = !ebay.length;
+    $('eb-count').textContent = count(ebay.flatMap(g => g.markets.map(id => byId[id])));
+    // Il ridisegno toglie il focus a chi usa la tastiera: lo rimettiamo sul gruppo.
+    const focused = document.activeElement?.closest?.('.group-open')?.closest('.group')?.dataset.id;
+    $('ebay-groups').replaceChildren(...ebay.map(g => {
+      const markets = g.markets.map(id => byId[id]);
+      const [tone, text] = groupSummary(g, markets);
+      const open = openGroups.has(g.id);
+      return el('div', { class: 'group', 'data-id': g.id },
+        el('div', { class: 'group-head' },
+          el('button', { class: 'group-open', type: 'button', 'aria-expanded': String(open),
+            onclick: () => { openGroups[open ? 'delete' : 'add'](g.id); renderMarkets(state); } },
+            el('span', { class: 'market-name', text: g.name }),
+            el('span', { class: 'market-state st-' + tone }, el('span', { html: ICONS[tone] }), el('span', { text }))),
+          controls(g, toggle(g.name, g.enabled > 0, '/api/groups/' + g.id))),
+        open ? el('ul', { class: 'rows' }, markets.map(m => marketRow(s, m, null))) : null);
     }));
+    if (focused) [...document.querySelectorAll('.group')].find(n => n.dataset.id === focused)?.querySelector('.group-open').focus({ preventScroll: true });
   }
 
   function renderKeywords(s) {
@@ -576,25 +646,6 @@ a:hover { text-decoration: underline; }
       el('span', { class: 't', text: x.term }),
       el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Togli esclusione ' + x.term, html: ICONS.close,
         onclick: () => act(() => api('DELETE', '/api/excludes/' + x.id), `Non più esclusa: ${x.term}`) }))));
-  }
-
-  function renderTimer(s) {
-    const iv = s.interval;
-    $('presets').replaceChildren(...iv.presets.map(sec => el('button', {
-      type: 'button', 'aria-pressed': String(iv.requested === sec), text: dur(sec),
-      onclick: () => act(() => api('POST', '/api/interval', { seconds: sec }), 'Timer impostato a ' + dur(sec)),
-    })));
-    const inp = $('t-input');
-    inp.min = iv.min; inp.max = iv.max;
-    if (document.activeElement !== inp) inp.placeholder = String(iv.requested);
-    $('f-eff').textContent = dur(iv.effective);
-    $('f-min').textContent = iv.min_sustainable ? dur(iv.min_sustainable) : 'n.d.';
-    $('f-calls').textContent = String(iv.calls_per_cycle);
-    const note = $('t-note');
-    if (iv.effective > iv.requested && iv.min_sustainable >= iv.requested) {
-      note.replaceChildren(el('div', { class: 'note' }, el('span', { html: ICONS.warning }),
-        el('span', { text: `Con ${iv.calls_per_cycle} chiamate per ciclo il limite giornaliero di eBay non basta per ${dur(iv.requested)}: il bot usa ${dur(iv.effective)}. Per scendere disattiva qualche mercato o chiedi più quota a eBay.` })));
-    } else note.replaceChildren();
   }
 
   function renderRecent(s) {
@@ -631,7 +682,7 @@ a:hover { text-decoration: underline; }
 
   function render(s) {
     renderHeader(s); renderQuota(s); renderTiles(s); renderMarkets(s);
-    renderKeywords(s); renderExcludes(s); renderTimer(s); renderRecent(s); renderEvents(s);
+    renderKeywords(s); renderExcludes(s); renderRecent(s); renderEvents(s);
   }
 
   async function refresh() {
@@ -685,12 +736,6 @@ a:hover { text-decoration: underline; }
       $('e-input').value = '';
       return r.added.length ? 'Escluse: ' + r.added.join(', ') : 'Nessuna nuova esclusione';
     });
-  });
-  $('t-form').addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const v = parseInt($('t-input').value, 10);
-    if (!Number.isFinite(v)) { toast('Scrivi un numero di secondi', true); return; }
-    act(() => api('POST', '/api/interval', { seconds: v }), r => { $('t-input').value = ''; return 'Timer impostato a ' + dur(r.interval); });
   });
   $('ev-filter').addEventListener('change', () => state && renderEvents(state));
 

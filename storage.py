@@ -112,7 +112,24 @@ class Storage:
 
     @interval.setter
     def interval(self, seconds: int):
+        """Timer generale (/timer): vale per eBay e sostituisce le scelte fatte sui singoli gruppi eBay."""
         self._set("interval", int(seconds))
+        kept = {g: s for g, s in self._get("group_intervals", {}).items() if g in config.GROUP_INTERVALS}
+        self._set("group_intervals", kept)
+
+    def group_interval(self, group: str) -> Optional[int]:
+        """Frequenza scelta dall'utente per un gruppo di fonti, None se non l'ha cambiata."""
+        return self._get("group_intervals", {}).get(group)
+
+    def group_memory(self, group: str) -> list:
+        """Fonti che erano accese quando il gruppo è stato spento tutto insieme."""
+        return self._get("group_memory", {}).get(group, [])
+
+    def remember_group(self, group: str, source_ids: list):
+        self._set("group_memory", {**self._get("group_memory", {}), group: source_ids})
+
+    def set_group_interval(self, group: str, seconds: int):
+        self._set("group_intervals", {**self._get("group_intervals", {}), group: int(seconds)})
 
     @property
     def last_active(self) -> float:

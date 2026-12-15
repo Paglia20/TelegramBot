@@ -22,6 +22,7 @@ from starlette.routing import Route
 
 import config
 from matching import split_terms
+from monitor import group_name, source_group
 from sources.ebay import get_rate_limits
 
 log = logging.getLogger(__name__)
@@ -165,6 +166,8 @@ class Dashboard:
             Route("/api/excludes", self._add_excludes, methods=["POST"]),
             Route("/api/excludes/{item_id:int}", self._remove_exclude, methods=["DELETE"]),
             Route("/api/markets/{market_id}", self._market, methods=["POST"]),
+            Route("/api/groups/{group_id}", self._group, methods=["POST"]),
+            Route("/api/groups/{group_id}/run", self._run_group, methods=["POST"]),
         ]
         middleware = [
             Middleware(TrustedHostMiddleware, allowed_hosts=self._allowed_hosts(), www_redirect=False),
@@ -321,7 +324,33 @@ class Dashboard:
         wanted = bool(data.get("enabled"))
         if self.store.is_enabled(market) != wanted:
             self.store.toggle_market(market)
-            self.monitor.trigger()
+            if wanted:
+                self.monitor.trigger(source_group(self.monitor.sources[market]))
+        return JSONResponse({"ok": True})
+
+    def _group_id(self, request: Request) -> str:
+        group = request.path_params["group_id"]
+        if group not in self.monitor.groups():
+            raise ApiError(404, "gruppo sconosciuto")
+        return group
+
+    async def _group(self, request: Request) -> Response:
+        """Accende o spegne tutte le fonti di un gruppo ("enabled") o ne cambia la frequenza ("seconds")."""
+        data = await self._json(request)
+        group = self._group_id(request)
+        if "seconds" in data:
+            try:
+                seconds = int(data["seconds"])
+            except (TypeError, ValueError):
+                raise ApiError(400, "secondi non validi")
+            self.monitor.set_group_interval(group, seconds)
+        if "enabled" in data:
+            self.monitor.set_group_enabled(group, bool(data["enabled"]))
+        return JSONResponse({"ok": True})
+
+    async def _run_group(self, request: Request) -> Response:
+        await self._json(request)
+        self.monitor.trigger(self._group_id(request))
         return JSONResponse({"ok": True})
 
     def _quota_stale(self) -> bool:
@@ -342,6 +371,30 @@ class Dashboard:
                     self._quota = fresh
                     self._quota_local_used = self.store.api_calls_today()
         return self._quota
+
+    def _groups(self, disabled: set) -> list:
+        """Ogni gruppo di fonti con il suo ritmo e il suo prossimo controllo."""
+        monitor = self.monitor
+        catalog = monitor.catalog()
+        groups = []
+        for gid in monitor.groups():
+            members = [info for info in catalog if info["group"] == gid]
+            budget = monitor.group_budget(gid)
+            groups.append({
+                "id": gid,
+                "name": group_name(gid),
+                "ebay": any(info["quota_group"] == "ebay" for info in members),
+                "markets": [info["id"] for info in members],
+                "enabled": sum(info["id"] not in disabled for info in members),
+                "fastest": monitor.fastest_interval(gid),
+                "slowest": config.MAX_INTERVAL_SECONDS,
+                "requested": budget.requested,
+                "effective": budget.effective,
+                "daily_calls": budget.daily_calls,
+                # 0 mentre il giro del gruppo è in corso
+                "next_cycle_at": monitor.next_cycle_by_group.get(gid) or None,
+            })
+        return groups
 
     async def status(self) -> dict:
         store, monitor = self.store, self.monitor
@@ -379,18 +432,7 @@ class Dashboard:
         for info in monitor.catalog():
             mid = info["id"]
             h = monitor.health.get(mid)
-            if mid in disabled:
-                state = "disabled"
-            elif h and h.blocked_status:
-                state = "blocked"
-            elif monitor.is_paused_by_quota(monitor.sources[mid], now):
-                state = "quota"
-            elif h is None or (h.failures == 0 and not h.last_ok):
-                state = "waiting"
-            elif h.failures:
-                state = "error"
-            else:
-                state = "ok"
+            state = monitor.source_state(mid, now)
             retry_at = monitor.pause_until(monitor.sources[mid]) if state in ("blocked", "quota") else 0
             markets.append({
                 "blocked_status": h.blocked_status if h else 0, "retry_at": retry_at or None,
@@ -400,6 +442,7 @@ class Dashboard:
                 "last_matches": h.last_matches if h else 0, "next_try": (h.next_try or None) if h and h.failures else None,
             })
 
+        groups = self._groups(disabled)
         counts = store.keyword_counts()
         names = {info["id"]: info["name"] for info in monitor.catalog()}
         recent = store.recent_notified(20)
@@ -423,7 +466,7 @@ class Dashboard:
                 "effective": budget.effective,
                 "min_sustainable": budget.min_interval,
                 "calls_per_cycle": budget.calls_per_cycle,
-                "daily_forecast": budget.daily_calls,
+                "daily_forecast": sum(g["daily_calls"] for g in groups if g["ebay"]),
                 "presets": config.TIMER_PRESETS,
                 "min": config.MIN_INTERVAL_SECONDS,
                 "max": config.MAX_INTERVAL_SECONDS,
@@ -439,6 +482,7 @@ class Dashboard:
                 "requests": last.requests,
                 "skipped_reason": last.skipped_reason,
             },
+            "groups": groups,
             "markets": markets,
             "keywords": [{"id": k.id, "term": k.term, "created_at": k.created_at, "notified": counts.get(k.term, 0)}
                          for k in store.keywords()],

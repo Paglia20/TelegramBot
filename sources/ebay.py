@@ -20,6 +20,9 @@ SEARCH_URL = f"{API_ROOT}/buy/browse/v1/item_summary/search"
 RATE_LIMIT_URL = f"{API_ROOT}/developer/analytics/v1_beta/rate_limit/"
 SCOPE = "https://api.ebay.com/oauth/api_scope"
 
+# Paesi già seguiti da un mercato eBay dedicato: "eBay resto del mondo" li scarta.
+COVERED_COUNTRIES = {m["country"] for m in config.EBAY_MARKETS.values() if m["country"]}
+
 _IMAGE_SIZE = re.compile(r"/s-l\d+\.")
 _UNSAFE_QUERY_CHARS = re.compile(r"[(),*]")
 
@@ -134,6 +137,8 @@ class EbaySource(Source):
         self.timeout = config.HTTP_TIMEOUT_SECONDS * (config.EBAY_MAX_PAGES + 2)
         self.name = config.EBAY_MARKETS[market_id]["name"]
         self.country = config.EBAY_MARKETS[market_id]["country"]
+        self.marketplace = config.EBAY_MARKETS[market_id].get("marketplace", market_id)
+        self.world = self.marketplace != market_id
         self.auth = auth
         self.client = client
         self._last_fetch: dict = {}
@@ -185,6 +190,8 @@ class EbaySource(Source):
                 log.info("%s: %d annunci nuovi per %r, prossima ricerca da %d risultati", self.name, fresh, query, new_size)
             self._page_size[query] = new_size
         self._last_fetch[query] = started
+        if self.world:
+            listings = [x for x in listings if x.location_country and x.location_country not in COVERED_COUNTRIES]
         return listings, requests
 
     async def _search(self, query: str, offset: int, limit: int = 0, retry_auth: bool = True) -> list:
@@ -192,13 +199,13 @@ class EbaySource(Source):
         params = {"q": query, "sort": "newlyListed", "limit": str(limit)}
         if offset:
             params["offset"] = str(offset)
-        if config.EBAY_ONLY_LOCAL_ITEMS:
+        if config.EBAY_ONLY_LOCAL_ITEMS and not self.world:
             params["filter"] = f"itemLocationCountry:{self.country}"
         token = await self.auth.token()
         resp = await self.client.get(
             SEARCH_URL,
             params=params,
-            headers={"Authorization": f"Bearer {token}", "X-EBAY-C-MARKETPLACE-ID": self.id},
+            headers={"Authorization": f"Bearer {token}", "X-EBAY-C-MARKETPLACE-ID": self.marketplace},
         )
         if resp.status_code == 401 and retry_auth:
             self.auth.invalidate()

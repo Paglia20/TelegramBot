@@ -31,6 +31,9 @@ EBAY_MARKETS = {
     "EBAY_AU": {"name": "eBay Australia", "country": "AU"},
     "EBAY_HK": {"name": "eBay Hong Kong", "country": "HK"},
     "EBAY_SG": {"name": "eBay Singapore", "country": "SG"},
+    # La Browse API accetta solo i 16 mercati qui sopra. Questa voce cerca su eBay USA senza filtro
+    # sul paese e tiene solo gli oggetti che si trovano in paesi non coperti sopra (Giappone, Cina...).
+    "EBAY_WORLD": {"name": "eBay resto del mondo", "country": "", "marketplace": "EBAY_US"},
 }
 
 # Gruppi di fonti: ogni gruppo ha il suo ritmo. I mercati eBay sono divisi in due gruppi
@@ -44,7 +47,8 @@ EBAY_GROUPS = {
     },
     "ebay_slow": {
         "name": "eBay lenti",
-        "markets": ["EBAY_IE", "EBAY_PL", "EBAY_US", "EBAY_CA", "EBAY_AU", "EBAY_HK", "EBAY_SG"],
+        "markets": ["EBAY_IE", "EBAY_PL", "EBAY_US", "EBAY_CA", "EBAY_AU", "EBAY_HK", "EBAY_SG",
+                    "EBAY_WORLD"],
         "quota_share": 0.2,
     },
 }
@@ -71,6 +75,44 @@ OLX_PAGE_SIZE = 40
 KLEINANZEIGEN_ENABLED = True
 # Gumtree Australia risponde con una "Browser Challenge" (anti-bot): solo UK.
 GUMTREE_UK_ENABLED = True
+# Fonti aggiunte il 2026-12-15 (vedi docs/Tabella-Fonti.md). False = il modulo non viene nemmeno caricato;
+# per spegnerne una al volo basta l'interruttore nella dashboard o nel menu Fonti.
+WILLHABEN_ENABLED = True
+RICARDO_ENABLED = True
+CATAWIKI_ENABLED = True
+CATAWIKI_PAGE_SIZE = 100
+VINTED_ENABLED = True
+BAZOS_ENABLED = True
+AUKRO_ENABLED = True
+SBAZAR_ENABLED = True
+SBAZAR_PAGE_SIZE = 40
+
+# Forum letti via RSS. "label" viene aggiunta al titolo: nei forum Ferrari quasi nessuno scrive
+# "Ferrari" nel titolo ("F40 wheels"), e senza l'etichetta la parola "ferrari f40" non troverebbe niente.
+# "date_is_activity": la data del feed è quella dell'ultima risposta, non dell'apertura.
+_FC = "https://www.ferrarichat.com/forum/forums/{}/index.rss?order=post_date&direction=desc"
+_FL = "https://www.ferrarista.club/ferrari-forum/forums/forum/{}.xml/"
+RSS_SITES = {
+    "ferrarichat": {
+        "enabled": True, "name": "FerrariChat", "country": "US", "date_is_activity": True,
+        "feeds": [
+            {"label": "Ferrari in vendita", "url": _FC.format("ferraris.242")},
+            {"label": "Ferrari ricambi e collezione", "url": _FC.format("ferrari-parts-collectibles.243")},
+            {"label": "Ferrari modellini e libri", "url": _FC.format("collectables-literature-models.7")},
+            {"label": "auto, venditori professionali", "url": _FC.format("cars.303")},
+            {"label": "ricambi, venditori professionali", "url": _FC.format("parts-collectibles.304")},
+        ],
+    },
+    "ferrarista": {
+        "enabled": True, "name": "Ferrarista.club", "country": "FR", "date_is_activity": False,
+        "feeds": [
+            {"label": "Ferrari in vendita", "url": _FL.format(
+                "25-le-march%C3%A9-des-r%C3%AAves-ferrari-%C3%A0-vendre-%C3%A0-trouver-et-%C3%A0-ch%C3%A9rir")},
+            {"label": "Ferrari ricambi e accessori", "url": _FL.format(
+                "27-l%E2%80%99atelier-du-collectionneur-pi%C3%A8ces-accessoires-ferrari-rares")},
+        ],
+    },
+}
 
 GROUP_INTERVALS = {
     "subito": SUBITO_INTERVAL_SECONDS,
@@ -79,6 +121,15 @@ GROUP_INTERVALS = {
     "olx": 120,
     "kleinanzeigen": 300,
     "gumtree_uk": 300,
+    "sbazar": 120,
+    "bazos": 180,
+    "willhaben": 300,
+    "ricardo": 300,
+    "aukro": 600,
+    "catawiki": 900,
+    "vinted": 900,
+    "ferrarichat": 600,
+    "ferrarista": 900,
 }
 
 LOG_FILE = BASE_DIR / "logs" / "monitor.log"
@@ -143,8 +194,12 @@ DISPLAY_TIMEZONE = "Europe/Rome"
 # Siti le cui foto Telegram non riesce a scaricare da solo: le scarichiamo noi e le carichiamo.
 # Nomi leggibili dei gruppi non eBay (menu Fonti e dashboard).
 GROUP_NAMES = {"subito": "Subito.it", "marktplaats": "Marktplaats.nl", "2dehands": "2dehands.be",
-               "olx": "OLX.pl", "kleinanzeigen": "Kleinanzeigen.de", "gumtree_uk": "Gumtree UK"}
-UPLOAD_PHOTOS_FOR_SOURCES = {"subito", "kleinanzeigen", "gumtree_uk"}
+               "olx": "OLX.pl", "kleinanzeigen": "Kleinanzeigen.de", "gumtree_uk": "Gumtree UK",
+               "sbazar": "Sbazar.cz", "bazos": "Bazoš.cz", "willhaben": "Willhaben.at", "ricardo": "Ricardo.ch",
+               "aukro": "Aukro.cz", "catawiki": "Catawiki", "vinted": "Vinted.it",
+               "ferrarichat": "FerrariChat", "ferrarista": "Ferrarista.club"}
+UPLOAD_PHOTOS_FOR_SOURCES = {"subito", "kleinanzeigen", "gumtree_uk", "willhaben", "ricardo", "catawiki",
+                             "vinted", "bazos", "aukro"}
 MAX_PHOTO_BYTES = 5_000_000
 
 if EBAY_SANDBOX:
