@@ -34,6 +34,7 @@
     <section data-tab="words" hidden>
       <h2>Parole cercate</h2>
       <form id="kw-form" class="add"><input id="kw" autocomplete="off" maxlength="300" placeholder="Es. ferrari f40, lego technic" aria-label="Parole da cercare"><button class="btn primary">Aggiungi</button></form>
+      <button id="kw-where" class="where" type="button"></button>
       <ul id="keywords" class="list"></ul>
       <h2>Parole escluse</h2>
       <p class="hint">Un annuncio con una di queste parole nel titolo viene ignorato.</p>
@@ -43,6 +44,7 @@
 
     <section data-tab="ads" hidden>
       <h2>Annunci</h2>
+      <div class="tabs" role="group" aria-label="Quali annunci"><button id="ads-all" type="button" aria-pressed="true">Tutti</button><button id="ads-saved" type="button" aria-pressed="false">Salvati</button></div>
       <form id="filters" class="filters">
         <label>Parola<select id="f-keyword"></select></label>
         <label>Fonte<select id="f-source"></select></label>

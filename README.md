@@ -11,14 +11,15 @@ Progetto didattico per uso personale.
 3. [Dashboard](#dashboard)
 4. [Comandi Telegram e inviti](#comandi-telegram-e-inviti)
 5. [Le notifiche](#le-notifiche)
-6. [Come lavora il monitor](#come-lavora-il-monitor)
-7. [Ritmo e cortesia verso i siti](#ritmo-e-cortesia-verso-i-siti)
-8. [Configurazione](#configurazione)
-9. [Stato delle fonti](#stato-delle-fonti)
+6. [Parole, fonti e prezzi](#parole-fonti-e-prezzi)
+7. [Come lavora il monitor](#come-lavora-il-monitor)
+8. [Ritmo e cortesia verso i siti](#ritmo-e-cortesia-verso-i-siti)
+9. [Configurazione](#configurazione)
+10. [Stato delle fonti](#stato-delle-fonti)
 
 ## Cosa fa
 
-- Cerca le tue parole chiave su tutte le fonti attive. Le parole valgono per tutte le fonti: non ci sono filtri diversi per sito.
+- Cerca le tue parole chiave su tutte le fonti attive. Ogni parola vale per tutte le fonti, oppure solo per quelle che scegli, e può avere un limite di prezzo.
 - Scarta gli annunci che contengono una parola esclusa.
 - Ti manda una notifica per ogni annuncio nuovo e quando un annuncio già visto abbassa il prezzo.
 - Ricorda cosa ha già visto, così non ti manda due volte lo stesso annuncio.
@@ -104,8 +105,8 @@ Si apre dal pulsante **Dashboard** accanto al campo di testo, dalla prima riga d
 |---|---|
 | **Fonti** | Vedi prima quelle che non rispondono, poi quelle attive in ordine di priorità, poi quelle spente. Tocca una fonte per accenderla, spegnerla, controllarla subito o cambiarne la frequenza. Dentro eBay trovi i singoli mercati. |
 | **Priorità** | Trascini le fonti dalla maniglia, oppure usi le frecce. "Torna all'ordine iniziale" annulla le tue modifiche. |
-| **Parole** | Aggiungi e togli le parole cercate e quelle escluse. Accanto a ogni parola vedi quanti annunci ha trovato. |
-| **Annunci** | Cerchi tra gli annunci già trovati, con i filtri qui sotto. |
+| **Parole** | Aggiungi e togli le parole cercate e quelle escluse. Accanto a ogni parola vedi quanti annunci ha trovato. Tocca una parola per scegliere dove cercarla o metterle un limite di prezzo. |
+| **Annunci** | Cerchi tra gli annunci già trovati, con i filtri qui sotto. La stella salva un annuncio, e **Salvati** mostra solo quelli. |
 | **Altro** | Numeri di oggi, quota eBay, avvisi ed errori. Il proprietario può anche invitare e rimuovere persone. |
 
 **I filtri della pagina Annunci**
@@ -117,7 +118,7 @@ Si apre dal pulsante **Dashboard** accanto al campo di testo, dalla prima riga d
 - I prezzi in altre valute vengono convertiti con i cambi scritti in `EURO_RATES`, in `config.py`. Sono indicativi e non si aggiornano da soli.
 - Con un filtro sul prezzo non vedi gli annunci senza prezzo, per esempio quelli di Catawiki.
 
-I filtri servono a cercare: non cambiano le notifiche che ricevi.
+I filtri servono a cercare: non cambiano le notifiche che ricevi. Per quelle ci sono le fonti e i prezzi di ogni parola, spiegati in [Parole, fonti e prezzi](#parole-fonti-e-prezzi).
 
 ### Attivare la mini app
 
@@ -144,12 +145,12 @@ Con la mini app di solito non serve. Se metti in `DASHBOARD_PUBLIC_URL` un indir
 
 ## Comandi Telegram e inviti
 
-/menu apre il pannello a pulsanti, che funziona dovunque giri il bot (Mac o Raspberry). La prima schermata divide le fonti in tre gruppi: quelle che **non rispondono**, quelle **attive** e quelle **spente**. Verde vuol dire che la fonte risponde, giallo che risponde solo in parte o aspetta il primo controllo, rosso che non risponde, bianco che è spenta. Il numero è la priorità. Da lì:
+/menu apre il pannello a pulsanti, che funziona dovunque giri il bot (Mac o Raspberry). La prima schermata divide le fonti in tre gruppi: quelle che **non rispondono**, quelle **attive** e quelle **spente**. Verde vuol dire che la fonte risponde, giallo che risponde solo in parte o aspetta il primo controllo, rosso che non risponde, blu che è accesa ma nessuna parola la usa, bianco che è spenta. Il numero è la priorità. Da lì:
 
 - **Fonti**: tocca una fonte per vederne lo stato, controllarla subito, accenderla o spegnerla, cambiarne frequenza e priorità. Per eBay puoi scegliere anche i singoli mercati.
 - **Priorità**: tocca una fonte e spostala con Su, Giù, Per prima, Per ultima. "Ordine iniziale" torna a `SOURCE_PRIORITY` in `config.py`.
-- **Parole**: aggiungi e togli, anche le parole escluse.
-- **Ultimi annunci** e **Pausa**.
+- **Parole**: aggiungi e togli, anche le parole escluse. Tocca una parola per le sue fonti e il suo limite di prezzo.
+- **Ultimi annunci**, con dentro i **Salvati**, e **Pausa**.
 - **Altro**: controllo immediato di tutto, frequenze, avvisi, stato completo, persone (solo per il proprietario).
 
 La priorità decide l'ordine negli elenchi e chi invia per primo quando più fonti hanno annunci pronti nello stesso momento. Non ritarda nessuno ad aspettare le altre fonti: ogni sito ha il suo ritmo, quindi un annuncio di una fonte in fondo arriva comunque appena trovato. Se una fonte ha già iniziato a inviare, finisce prima lei.
@@ -161,6 +162,7 @@ Le scorciatoie:
 | /aggiungi | aggiunge parole da monitorare (più parole separate da virgola) |
 | /rimuovi | toglie una parola |
 | /escludi, /includi | aggiunge o toglie parole da escludere |
+| /salvati | mostra gli annunci che hai salvato |
 | /timer | vedi e cambia le frequenze; /timer 300 imposta insieme i gruppi eBay |
 | /mercati | gestisce tutte le fonti |
 | /priorita | sceglie quali fonti vengono prima |
@@ -170,7 +172,7 @@ Le scorciatoie:
 | /pausa, /riprendi | ferma e riprende il monitoraggio |
 | /annulla | annulla l'inserimento in corso |
 
-Le persone invitate ricevono le stesse notifiche e condividono le stesse parole.
+Le persone invitate ricevono le stesse notifiche e condividono le stesse parole. Gli annunci salvati invece sono personali.
 
 ## Le notifiche
 
@@ -179,6 +181,23 @@ Ogni notifica contiene parola cercata, titolo, prezzo, sito, luogo, data di pubb
 Se Telegram non risponde, la notifica non si perde: finisce in una coda salvata nel database e il bot riprova con attese crescenti (da 30 secondi a 15 minuti). Dopo 24 ore senza successo la scarta.
 
 La data mostrata è nell'ora italiana. Dove il sito non dà una data vera (Marktplaats, 2dehands) la riga non compare: meglio niente che una data inventata.
+
+Sotto ogni notifica ci sono tre pulsanti:
+
+- **Apri annuncio**.
+- **Salva**: mette l'annuncio tra i tuoi salvati. Li ritrovi nella pagina Annunci della mini app o con /salvati. Restano anche dopo i 45 giorni dello storico, finché non li togli. Il bot conserva i dati e il link: se il venditore cancella l'annuncio, il link smette di funzionare.
+- **Escludi parola**: propone le parole del titolo e ne scegli una. Da quel momento gli annunci che la contengono non arrivano più, per nessuna ricerca. Subito dopo compare il pulsante per annullare.
+
+Quando l'annuncio ha più foto, i pulsanti arrivano in un secondo messaggio senza suono, perché Telegram non li permette sotto un album.
+
+## Parole, fonti e prezzi
+
+Una parola nuova si cerca in tutte le fonti e senza limiti di prezzo. Dalla pagina Parole della mini app, o da /menu, puoi cambiare:
+
+- **Dove cercarla**: tutte le fonti, oppure solo alcune. eBay conta come una fonte sola, con tutti i suoi mercati. Una fonte accesa che nessuna parola usa non viene contattata.
+- **Limite di prezzo** (facoltativo): minimo, massimo o tutti e due, in euro. Gli annunci senza prezzo arrivano comunque. Per le aste il minimo non conta, perché il prezzo parte basso. Se un annuncio troppo caro scende sotto il massimo, ti avviso in quel momento.
+
+Se allarghi una parola ad altre fonti, o alzi il limite di prezzo, non ti arrivano gli annunci vecchi: solo quelli nuovi da lì in poi.
 
 ## Come lavora il monitor
 

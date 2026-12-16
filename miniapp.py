@@ -174,6 +174,7 @@ class MiniApp:
             Route("/api/login", self._login, methods=["POST"]),
             Route("/api/status", self._status, methods=["GET"]),
             Route("/api/listings", self._listings, methods=["GET"]),
+            Route("/api/saved", self._save, methods=["POST"]),
             Route("/api/priority", self._priority, methods=["POST"]),
             Route("/api/people/invite", self._invite, methods=["POST"]),
             Route("/api/people/{chat_id:int}", self._remove_person, methods=["DELETE"]),
@@ -181,6 +182,7 @@ class MiniApp:
             Route("/api/pause", d._pause, methods=["POST"]),
             Route("/api/run", d._run, methods=["POST"]),
             Route("/api/keywords", d._add_keywords, methods=["POST"]),
+            Route("/api/keywords/{item_id:int}", d._edit_keyword, methods=["POST"]),
             Route("/api/keywords/{item_id:int}", d._remove_keyword, methods=["DELETE"]),
             Route("/api/excludes", d._add_excludes, methods=["POST"]),
             Route("/api/excludes/{item_id:int}", d._remove_exclude, methods=["DELETE"]),
@@ -277,8 +279,10 @@ class MiniApp:
         except ValueError:
             raise ApiError(400, "limite non valido") from None
         total, rows = self.store.search_notified(query.get("keyword") or None, members, self._price(request, "min"),
-                                                 self._price(request, "max"), limit)
+                                                 self._price(request, "max"), limit, request.state.user_id,
+                                                 query.get("saved") == "1")
         for r in rows:
+            r["saved"] = bool(r["saved"])
             r["source_name"] = sources[r["source"]].name if r["source"] in sources else r["source"]
 
         used_words, used_sources = self.store.notified_filters()
@@ -293,6 +297,15 @@ class MiniApp:
         options += [{"id": sid, "name": sid, "part": False} for sid in sorted(used_sources) if sid not in sources]
         return JSONResponse({"total": total, "listings": rows, "keywords": words, "sources": options,
                              "max": MAX_LISTINGS, "days": config.SEEN_RETENTION_DAYS})
+
+    async def _save(self, request: Request) -> Response:
+        """Salva un annuncio o lo toglie dai salvati di chi è entrato. Ognuno ha i suoi."""
+        data = await Dashboard._json(request)
+        row = self.store.find_item(str(data.get("code", "")))
+        if row is None:
+            raise ApiError(404, "questo annuncio non è più nello storico")
+        self.store.set_saved(request.state.user_id, row["item_key"], data.get("saved") is True)
+        return JSONResponse({"ok": True})
 
     async def _priority(self, request: Request) -> Response:
         """{"order": [...]}: le fonti accese nel nuovo ordine. {"reset": true}: ordine iniziale."""

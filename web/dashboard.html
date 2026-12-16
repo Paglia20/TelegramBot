@@ -570,7 +570,7 @@ a:hover { text-decoration: underline; }
 
   const MARKET_STATE = {
     ok: ['good', 'Funziona'], blocked: ['critical', 'Bloccato dal sito'], error: ['critical', 'Errore'], waiting: ['neutral', 'In attesa del primo controllo'],
-    disabled: ['neutral', 'Disattivato'], quota: ['serious', 'In pausa per quota'], unavailable: ['serious', 'Credenziali mancanti'],
+    idle: ['neutral', 'Accesa, ma nessuna parola la usa'], disabled: ['neutral', 'Disattivato'], quota: ['serious', 'In pausa per quota'], unavailable: ['serious', 'Credenziali mancanti'],
   };
   function marketRow(s, m, g) {
     const [tone, label] = MARKET_STATE[m.state] || ['neutral', m.state];
@@ -594,6 +594,7 @@ a:hover { text-decoration: underline; }
     if (!on.length) return ['neutral', 'Disattivato'];
     if (bad.length) return ['critical', `${bad.length === 1 ? bad[0].name + ' ha un problema' : bad.length + ' mercati con problemi'} · ${count}`];
     if (on.some(m => m.state === 'quota')) return ['serious', 'In pausa per quota · ' + count];
+    if (on.every(m => m.state === 'idle')) return ['neutral', 'Nessuna parola la usa · ' + count];
     if (on.every(m => m.state === 'waiting')) return ['neutral', 'In attesa del primo controllo · ' + count];
     return ['good', 'Funziona · ' + count];
   }
@@ -628,12 +629,17 @@ a:hover { text-decoration: underline; }
     if (focused) [...document.querySelectorAll('.group')].find(n => n.dataset.id === focused)?.querySelector('.group-open').focus({ preventScroll: true });
   }
 
+  // Fonti e prezzo si cambiano dalla mini app o da /menu: qui si vedono e basta.
+  function wordLimits(k) {
+    const parts = [k.sources ? 'solo ' + k.source_names.join(', ') : '', k.min != null ? `da ${k.min} €` : '', k.max != null ? `fino a ${k.max} €` : ''].filter(Boolean);
+    return parts.length ? ` (${parts.join(', ')})` : '';
+  }
   function renderKeywords(s) {
     $('k-count').textContent = s.keywords.length ? String(s.keywords.length) : '';
     const box = $('keywords');
     if (!s.keywords.length) { box.replaceChildren(el('div', { class: 'empty', text: 'Nessuna parola. Aggiungine una per iniziare.' })); return; }
     box.replaceChildren(...s.keywords.map(k => el('span', { class: 'chip', title: 'Aggiunta il ' + when(k.created_at) },
-      el('span', { class: 't', text: k.term }),
+      el('span', { class: 't', text: k.term + wordLimits(k) }),
       el('span', { class: 'n', text: String(k.notified), title: 'annunci notificati' }),
       el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rimuovi ' + k.term, html: ICONS.close,
         onclick: () => act(() => api('DELETE', '/api/keywords/' + k.id), `Rimossa: ${k.term}`) }))));

@@ -274,6 +274,42 @@ class CommandsTest(MiniAppCase):
         self.assertEqual([(s["id"], s["part"]) for s in options],
                          [("ebay", False), ("EBAY_IT", True), ("EBAY_DE", True)])
 
+    def test_saved_listings_are_personal(self):
+        self.add_ads()
+        self.store.add_user(GUEST, "Luca")
+        owner, guest = self.login(), self.login(GUEST)
+        code = next(r["code"] for r in owner.get("/api/listings").json()["listings"] if r["title"] == "3")
+        self.assertEqual(owner.post("/api/saved", json={"code": code, "saved": True}).status_code, 200)
+        self.assertEqual(self.titles(owner, saved=1), ["3"])
+        self.assertEqual(self.titles(guest, saved=1), [])
+        self.assertEqual([r["title"] for r in owner.get("/api/listings").json()["listings"] if r["saved"]], ["3"])
+        self.store.db.execute("UPDATE seen SET last_seen=0")
+        self.store.prune_seen(45)
+        self.assertEqual(self.titles(owner), ["3"])  # i salvati restano anche quando lo storico si pulisce
+        owner.post("/api/saved", json={"code": code, "saved": False})
+        self.assertEqual(self.titles(owner, saved=1), [])
+        for bad in ({}, {"code": "x"}, {"code": ["a"]}):
+            self.assertEqual(owner.post("/api/saved", json=bad).status_code, 404)
+
+    def test_edit_a_keyword(self):
+        c = self.login()
+        c.post("/api/keywords", json={"terms": "rolex", "sources": ["vinted"]})
+        c.post("/api/keywords", json={"terms": "lego"})
+        rolex, lego = c.get("/api/status").json()["keywords"]
+        self.assertEqual((rolex["sources"], rolex["min"], lego["sources"], lego["max"]), (["vinted"], None, None, None))
+        path = f"/api/keywords/{rolex['id']}"
+        self.assertEqual(c.post(path, json={"sources": ["subito", "vinted"], "min": 50, "max": None}).status_code, 200)
+        k = self.store.keyword(rolex["id"])
+        self.assertEqual((set(k.units), k.price_min, k.price_max), ({"subito", "vinted"}, 50, None))
+        for bad in ({"sources": []}, {"sources": ["boh"]}, {"sources": "vinted"}, {"sources": [1]}, {"min": -1},
+                    {"min": "5"}, {"max": True}, {"min": 60, "max": 50}, {"max": 10}):
+            self.assertEqual(c.post(path, json=bad).status_code, 400, bad)
+        self.assertEqual(self.store.keyword(rolex["id"]), k)
+        c.post(path, json={"sources": None, "min": None})
+        k = self.store.keyword(rolex["id"])
+        self.assertEqual((k.units, k.price_min), (None, None))
+        self.assertEqual(c.post("/api/keywords/999", json={}).status_code, 404)
+
     def test_people_are_for_the_owner_only(self):
         self.store.add_user(GUEST, "Luca")
         guest, owner = self.login(GUEST), self.login()

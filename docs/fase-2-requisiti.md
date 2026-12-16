@@ -258,7 +258,7 @@ Confermate il 6 dicembre 2026: tutte come proposte, tranne D2 (nessun filtro) e 
 | # | Decisione | Mia proposta |
 |---|---|---|
 | D1 | eBay a due velocità per mercato? | Sì: mercati europei principali ogni 5 minuti, gli altri ogni 15-30 |
-| D2 | Filtri da supportare subito | **Deciso: nessun filtro.** Solo la parola chiave su tutte le fonti |
+| D2 | Filtri da supportare subito | **Deciso: nessun filtro.** Solo la parola chiave su tutte le fonti. Cambiato il 16 dicembre 2026: ogni parola può valere solo per alcune fonti e avere un limite di prezzo, entrambi facoltativi |
 | D3 | Esclusioni globali o per parola? | Entrambe: le globali restano, ogni parola può averne di proprie |
 | D4 | Deduplicare tra siti diversi? | No |
 | D5 | Più parole sullo stesso annuncio | Una notifica con tutte le parole |

@@ -192,6 +192,7 @@ class Dashboard:
             Route("/api/run", self._run, methods=["POST"]),
             Route("/api/interval", self._interval, methods=["POST"]),
             Route("/api/keywords", self._add_keywords, methods=["POST"]),
+            Route("/api/keywords/{item_id:int}", self._edit_keyword, methods=["POST"]),
             Route("/api/keywords/{item_id:int}", self._remove_keyword, methods=["DELETE"]),
             Route("/api/excludes", self._add_excludes, methods=["POST"]),
             Route("/api/excludes/{item_id:int}", self._remove_exclude, methods=["DELETE"]),
@@ -297,8 +298,7 @@ class Dashboard:
         self.monitor.trigger()
         return JSONResponse({"ok": True, "interval": self.store.interval})
 
-    async def _add_terms(self, request: Request, add, is_keyword: bool) -> Response:
-        data = await self._json(request)
+    def _add_terms(self, data: dict, add, is_keyword: bool) -> Response:
         terms = split_terms(str(data.get("terms", "")))[:50]
         added = [t for t in terms if add(t)]
         if added and is_keyword:
@@ -306,11 +306,46 @@ class Dashboard:
             log.info("Dashboard: aggiunte parole %s", ", ".join(added))
         return JSONResponse({"ok": True, "added": added, "existing": [t for t in terms if t not in added]})
 
+    def _units(self, value):
+        """Fonti scelte per una parola: None = tutte, altrimenti un elenco di fonti esistenti."""
+        if value is None:
+            return None
+        if not isinstance(value, list) or not value or not all(isinstance(u, str) for u in value) \
+                or set(value) - set(self.monitor.units()):
+            raise ApiError(400, "scegli almeno una fonte tra quelle in elenco")
+        return [u for u in self.monitor.units() if u in value]
+
+    @staticmethod
+    def _limit(value):
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1e9:
+            raise ApiError(400, "prezzo non valido")
+        return float(value)
+
     async def _add_keywords(self, request: Request) -> Response:
-        return await self._add_terms(request, self.store.add_keyword, True)
+        data = await self._json(request)
+        units = self._units(data.get("sources"))
+        return self._add_terms(data, lambda term: self.store.add_keyword(term, units), True)
+
+    async def _edit_keyword(self, request: Request) -> Response:
+        """{"sources": [...] o null, "min": euro o null, "max": euro o null}: si cambia solo ciò che c'è."""
+        data, keyword = await self._json(request), self.store.keyword(request.path_params["item_id"])
+        if keyword is None:
+            raise ApiError(404, "questa parola non c'è più")
+        units = self._units(data.get("sources"))
+        low, high = (self._limit(data.get(name, old)) for name, old in
+                     (("min", keyword.price_min), ("max", keyword.price_max)))
+        if low is not None and high is not None and low > high:
+            raise ApiError(400, "il prezzo minimo è più alto del massimo")
+        self.store.set_keyword_prices(keyword.id, low, high)
+        if "sources" in data and units != (list(keyword.units) if keyword.units else None):
+            self.store.set_keyword_units(keyword.id, units)
+            self.monitor.trigger()
+        return JSONResponse({"ok": True})
 
     async def _add_excludes(self, request: Request) -> Response:
-        return await self._add_terms(request, self.store.add_exclude, False)
+        return self._add_terms(await self._json(request), self.store.add_exclude, False)
 
     async def _remove(self, request: Request, remove) -> Response:
         removed = remove(request.path_params["item_id"])
@@ -492,7 +527,10 @@ class Dashboard:
             },
             "groups": groups,
             "markets": markets,
-            "keywords": [{"id": k.id, "term": k.term, "created_at": k.created_at, "notified": counts.get(k.term, 0)}
+            "keywords": [{"id": k.id, "term": k.term, "created_at": k.created_at, "notified": counts.get(k.term, 0),
+                          "sources": list(k.units) if k.units else None,
+                          "source_names": ["eBay" if u == "ebay" else group_name(u) for u in k.units or ()],
+                          "min": k.price_min, "max": k.price_max}
                          for k in store.keywords()],
             "excludes": [{"id": i, "term": t} for i, t in store.excludes()],
             "stats": {**store.notification_stats(today_start), "seen_total": store.seen_count()},

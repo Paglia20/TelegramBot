@@ -52,3 +52,13 @@ class Keyword:
     term: str
     norm: str
     created_at: float
+    # Dove cercarla: None = tutte le fonti, altrimenti le voci della lista di priorità ("ebay", "subito"...).
+    units: Optional[tuple] = None
+    # Ultima volta in cui la ricerca è stata estesa ad altre fonti: lì gli annunci di prima non sono novità.
+    since: float = 0.0
+    # Limiti di prezzo in euro, facoltativi.
+    price_min: Optional[float] = None
+    price_max: Optional[float] = None
+
+    def covers(self, unit: str) -> bool:
+        return self.units is None or unit in self.units

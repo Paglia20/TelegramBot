@@ -4,7 +4,7 @@
   const $ = (id) => document.getElementById(id);
   const POLL_MS = 5000;
   const PRESETS = [60, 120, 300, 600, 900, 1800, 3600];
-  let token = '', state = null, offset = 0, openUnit = null, dragging = false, saving = false, confirming = false, touching = false;
+  let token = '', state = null, offset = 0, openUnit = null, openWord = false, dragging = false, saving = false, confirming = false, touching = false;
 
   // Sempre textContent, mai HTML: i titoli degli annunci arrivano da internet.
   function el(tag, props = {}, ...children) {
@@ -100,6 +100,7 @@
     if (!on.length) return 'spenta';
     if (state.paused) return 'in pausa';
     if (on.every(m => m.state === 'blocked' || m.state === 'quota')) return 'ferma';
+    if (on.every(m => ['blocked', 'quota', 'idle'].includes(m.state))) return 'nessuna parola la usa';
     const left = g.next_cycle_at ? Math.round(g.next_cycle_at - now()) : 0;
     return left > 0 ? `tra ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'in corso';
   }
@@ -108,14 +109,16 @@
     if (m.state === 'blocked') return `Bloccata dal sito (${m.blocked_status}). Riprova ${m.retry_at > now() ? 'alle ' + clock(m.retry_at) : 'a breve'}`;
     if (m.state === 'quota') return 'Quota finita' + (m.retry_at ? `, riprende alle ${clock(m.retry_at)}` : '');
     if (m.state === 'error') return `Errore, ${m.failures} tentativi falliti` + (m.next_try ? `. Riprova alle ${clock(m.next_try)}` : '');
+    if (m.state === 'idle') return 'Accesa, ma nessuna parola la usa';
     return m.state === 'waiting' ? 'In attesa del primo controllo' : `Risponde, controllata alle ${clock(m.last_ok)}`;
   }
-  const marketTone = (m) => !m.enabled ? 'off' : isDown(m) ? 'bad' : m.state === 'waiting' ? 'warn' : 'ok';
+  const marketTone = (m) => !m.enabled ? 'off' : m.state === 'idle' ? 'idle' : isDown(m) ? 'bad' : m.state === 'waiting' ? 'warn' : 'ok';
   function unitInfo(u) {
     const on = u.markets.map(market).filter(m => m.enabled), down = on.filter(isDown);
     if (!on.length) return ['off', 'Spenta'];
     if (down.length === on.length) return ['bad', marketText(down[0])];
     if (down.length) return ['warn', `Rispondono ${on.length - down.length} mercati su ${on.length}`];
+    if (on.every(m => m.state === 'idle')) return ['idle', 'Nessuna parola la usa'];
     if (on.every(m => m.state === 'waiting')) return ['warn', 'In attesa del primo controllo'];
     const first = u.groups.map(group).filter(g => g.enabled).sort((a, b) => (a.next_cycle_at || 0) - (b.next_cycle_at || 0))[0];
     return ['ok', state.paused ? 'In pausa' : `Prossimo controllo ${next(first)}`];
@@ -123,7 +126,7 @@
 
   function renderHeader() {
     const infos = state.units.map(u => unitInfo(u)[0]);
-    const bad = infos.filter(t => t === 'bad').length, active = infos.filter(t => t === 'ok' || t === 'warn').length;
+    const bad = infos.filter(t => t === 'bad').length, active = infos.filter(t => t === 'ok' || t === 'warn' || t === 'idle').length;
     $('dot').className = 'dot ' + (state.paused ? 'off' : bad ? 'bad' : infos.includes('warn') ? 'warn' : 'ok');
     $('state').textContent = state.paused ? 'In pausa' : 'Monitor attivo';
     $('sub').textContent = `${active} attive, ${bad} non ${bad === 1 ? 'risponde' : 'rispondono'}`;
@@ -195,13 +198,16 @@
   function openSheet(id) {
     openUnit = id;
     renderSheet();
+    showSheet();
+  }
+  function showSheet() {
     $('sheet').hidden = $('backdrop').hidden = false;
     $('sheet').scrollTop = 0;
     $('sheet-close').focus({ preventScroll: true });
     tg?.BackButton?.show?.();
   }
   function closeSheet() {
-    openUnit = null;
+    openUnit = null; openWord = false;
     $('sheet').hidden = $('backdrop').hidden = true;
     tg?.BackButton?.hide?.();
   }
@@ -269,10 +275,66 @@
   // Liste semplici
   const empty = (text) => el('li', {}, el('small', { text }));
   const fill = (id, rows, none) => $(id).replaceChildren(...(rows.length ? rows : [empty(none)]));
+  const unitNames = (ids) => ids.map(id => state.units.find(u => u.id === id)?.name || id).join(', ');
+  const priceText = (k) => [k.min != null ? `da ${k.min}\u00a0€` : '', k.max != null ? `fino a ${k.max}\u00a0€` : ''].filter(Boolean).join(' ');
+  let newWhere = null;  // dove cercare la prossima parola aggiunta: null = tutte le fonti
+
+  // Scelta delle fonti: un interruttore per "tutte", oppure l'elenco. chosen() restituisce null per "tutte".
+  function wherePicker(current) {
+    let all = !current;
+    const picked = new Set(current || []), box = el('ul', { class: 'list' });
+    const sw = (label, on, flip) => el('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { flip(); draw(); } });
+    const draw = () => box.replaceChildren(
+      el('li', {}, el('strong', { class: 'grow', text: 'Tutte le fonti' }), sw('Tutte le fonti', all, () => { all = !all; })),
+      ...(all ? [] : state.units.map(u => el('li', {}, el('span', { class: 'grow' }, el('span', { text: u.name }), u.position ? null : el('small', { text: 'adesso è spenta' })),
+        sw(u.name, picked.has(u.id), () => { if (!picked.delete(u.id)) picked.add(u.id); })))));
+    draw();
+    return { box, chosen: () => all ? null : state.units.map(u => u.id).filter(id => picked.has(id)) };
+  }
+  function openWordSheet(title, ...content) {
+    closeSheet();
+    openWord = true;
+    $('sheet-title').textContent = title;
+    $('sheet-body').replaceChildren(...content);
+    showSheet();
+  }
+  const noneChosen = (where) => { if (where && !where.length) { toast('Scegli almeno una fonte', true); return true; } return false; };
+  function editWord(k) {
+    const picker = wherePicker(k.sources);
+    const price = (label, value) => el('input', { type: 'number', inputmode: 'decimal', min: 0, step: 'any', placeholder: 'nessuno', 'aria-label': label, value });
+    const low = price('Prezzo minimo in euro', k.min), high = price('Prezzo massimo in euro', k.max);
+    const number = (input) => input.value.trim() ? Number(input.value) : null;
+    openWordSheet(k.term,
+      el('h2', { text: 'Dove cercarla' }), picker.box,
+      el('details', { open: k.min != null || k.max != null }, el('summary', {}, el('span', { text: 'Limite di prezzo' }), el('small', { text: priceText(k) || 'facoltativo' })),
+        el('div', { class: 'filters' }, el('label', { text: 'Minimo (€)' }, low), el('label', { text: 'Massimo (€)' }, high)),
+        el('p', { class: 'hint', text: 'Fuori da questi prezzi non ti avviso. Gli annunci senza prezzo arrivano comunque.' })),
+      el('button', { class: 'btn primary wide', type: 'button', text: 'Salva', onclick: () => {
+        const sources = picker.chosen();
+        if (noneChosen(sources)) return;
+        if (!low.checkValidity() || !high.checkValidity()) { toast('Scrivi il prezzo solo con numeri', true); return; }
+        act(async () => { await api('POST', '/api/keywords/' + k.id, { sources, min: number(low), max: number(high) }); closeSheet(); }, `${k.term}: salvato`);
+      } }),
+      el('button', { class: 'link wide', type: 'button', text: 'Togli questa parola', onclick: async () => {
+        if (await ask(`Togliere "${k.term}"? Non la cercherò più.`)) act(async () => { await api('DELETE', '/api/keywords/' + k.id); closeSheet(); }, `Tolta: ${k.term}`);
+      } }));
+  }
+  function pickNewWhere() {
+    const picker = wherePicker(newWhere);
+    openWordSheet('Dove cercare le nuove parole', picker.box, el('button', { class: 'btn primary wide', type: 'button', text: 'Fatto', onclick: () => {
+      const where = picker.chosen();
+      if (noneChosen(where)) return;
+      newWhere = where;
+      closeSheet(); renderWords();
+    } }));
+  }
   function renderWords() {
+    $('kw-where').textContent = `Cerca in: ${newWhere ? unitNames(newWhere) : 'tutte le fonti'}. Cambia`;
     const row = (name, sub, path) => el('li', {}, el('div', { class: 'grow' }, el('strong', { text: name }), sub ? el('small', { text: sub }) : null),
       el('button', { class: 'link', type: 'button', 'aria-label': 'Togli ' + name, text: 'Togli', onclick: () => act(() => api('DELETE', path), `Tolta: ${name}`) }));
-    fill('keywords', state.keywords.map(k => row(k.term, `${k.notified} ${k.notified === 1 ? 'annuncio' : 'annunci'}`, '/api/keywords/' + k.id)), 'Nessuna parola. Aggiungine una per iniziare.');
+    fill('keywords', state.keywords.map(k => el('li', { class: 'tap' }, el('button', { class: 'row', type: 'button', onclick: () => editWord(k) },
+      el('span', { class: 'grow' }, el('strong', { text: k.term }), el('small', { text: [`${k.notified} ${k.notified === 1 ? 'annuncio' : 'annunci'}`,
+        k.sources ? `solo ${unitNames(k.sources)}` : 'tutte le fonti', priceText(k)].filter(Boolean).join(', ') }))))), 'Nessuna parola. Aggiungine una per iniziare.');
     fill('excludes', state.excludes.map(x => row(x.term, '', '/api/excludes/' + x.id)), 'Nessuna parola esclusa.');
   }
   function openAd(ev, url) {
@@ -282,7 +344,7 @@
   }
   // Annunci e filtri: la ricerca la fa il bot su tutto lo storico, qui si mostra solo il risultato.
   const PAGE = 50, FILTERS = { keyword: 'f-keyword', source: 'f-source', min: 'f-min', max: 'f-max' };
-  let ads = null, adsKey = '', adsLimit = PAGE, adsAsk = 0, optionsKey = '';
+  let onlySaved = false, ads = null, adsKey = '', adsLimit = PAGE, adsAsk = 0, optionsKey = '';
   const filters = () => Object.entries(FILTERS).map(([name, id]) => [name, $(id).value.trim()]).filter(([, v]) => v);
   async function loadAds() {
     const mine = ++adsAsk, bad = ['f-min', 'f-max'].some(id => !$(id).checkValidity());
@@ -290,7 +352,7 @@
     $('f-clear').hidden = !filters().length && !bad;
     if (bad) { $('ads-count').textContent = 'Scrivi il prezzo solo con numeri, da 0 in su.'; return; }
     try {
-      const data = await api('GET', '/api/listings?' + new URLSearchParams([...filters(), ['limit', adsLimit]]));
+      const data = await api('GET', '/api/listings?' + new URLSearchParams([...filters(), ...(onlySaved ? [['saved', 1]] : []), ['limit', adsLimit]]));
       if (mine !== adsAsk) return;  // nel frattempo i filtri sono cambiati
       ads = data;
       renderAds();
@@ -314,10 +376,10 @@
   function renderAds() {
     renderFilters();
     const set = filters(), priced = set.some(([name]) => name === 'min' || name === 'max');
-    $('ads-count').textContent = `${ads.total} ${ads.total === 1 ? 'annuncio' : 'annunci'} negli ultimi ${ads.days} giorni`
+    $('ads-count').textContent = `${ads.total} ${ads.total === 1 ? 'annuncio' : 'annunci'} ${onlySaved ? (ads.total === 1 ? 'salvato' : 'salvati') : `negli ultimi ${ads.days} giorni`}`
       + (priced ? '. Altre valute convertite con cambio indicativo; senza prezzo esclusi.' : '');
     $('ads-more').hidden = ads.listings.length >= ads.total || ads.listings.length >= ads.max;
-    const key = JSON.stringify(ads.listings.map(r => [r.url, r.first_seen, r.price]));
+    const key = JSON.stringify(ads.listings.map(r => [r.code, r.first_seen, r.price, r.saved]));
     if (key === adsKey && ads.total) return;  // niente di nuovo: non ricaricare le foto
     adsKey = key;
     fill('ads', ads.listings.map(r => {
@@ -326,8 +388,15 @@
       return el('li', {},
         img ? el('img', { class: 'thumb', src: img, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.removeAttribute('src') }) : el('span', { class: 'thumb' }),
         el('div', { class: 'grow' }, url ? el('a', { class: 'ad', href: url, rel: 'noopener noreferrer', target: '_blank', text: r.title, onclick: (e) => openAd(e, url) }) : el('strong', { text: r.title }),
-          el('small', { text: `${price} - ${r.source_name} - ${clock(r.first_seen)}` })));
-    }), set.length ? 'Nessun annuncio con questi filtri.' : 'Ancora nessun annuncio. Arrivano solo quelli pubblicati dopo che hai aggiunto la parola.');
+          el('small', { text: `${price} - ${r.source_name} - ${clock(r.first_seen)}` })),
+        el('button', { class: 'star', type: 'button', 'aria-pressed': String(r.saved), 'aria-label': `${r.saved ? 'Togli dai salvati' : 'Salva'}: ${r.title}`, text: r.saved ? '★' : '☆',
+          onclick: () => act(() => api('POST', '/api/saved', { code: r.code, saved: !r.saved }), r.saved ? 'Tolto dai salvati' : 'Salvato') }));
+    }), onlySaved && !set.length ? 'Nessun annuncio salvato. Tocca la stella accanto a un annuncio per tenerlo qui.' : set.length ? 'Nessun annuncio con questi filtri.' : 'Ancora nessun annuncio. Arrivano solo quelli pubblicati dopo che hai aggiunto la parola.');
+  }
+  function showSaved(only) {
+    onlySaved = only; adsLimit = PAGE; adsKey = '';
+    $('ads-all').setAttribute('aria-pressed', String(!only)); $('ads-saved').setAttribute('aria-pressed', String(only));
+    loadAds();
   }
   const adsOpen = () => !document.querySelector('section[data-tab="ads"]').hidden;
   function renderMore() {
@@ -388,9 +457,12 @@
     $(form).addEventListener('submit', (ev) => {
       ev.preventDefault();
       const terms = $(input).value.trim();
-      if (terms) act(() => api('POST', path, { terms }), (r) => { $(input).value = ''; return r.added.length ? `${word}: ${r.added.join(', ')}` : 'Già presente'; });
+      if (terms) act(() => api('POST', path, form === 'kw-form' ? { terms, sources: newWhere } : { terms }), (r) => { $(input).value = ''; return r.added.length ? `${word}: ${r.added.join(', ')}` : 'Già presente'; });
     });
   }
+  $('kw-where').addEventListener('click', pickNewWhere);
+  $('ads-all').addEventListener('click', () => showSaved(false));
+  $('ads-saved').addEventListener('click', () => showSaved(true));
   let typing;
   const changed = (wait) => { clearTimeout(typing); adsLimit = PAGE; typing = setTimeout(loadAds, wait); };
   for (const id of ['f-keyword', 'f-source']) $(id).addEventListener('change', () => { $(id).blur(); changed(0); });

@@ -10,6 +10,7 @@ Telefono (Telegram)  ->  https://annunci.<rete>.ts.net  ->  Tailscale Funnel  ->
 
 - **Tailscale Funnel** pubblica un indirizzo https fisso che porta a una sola porta del computer dove gira il bot. È gratis e non si apre niente sul router.
 - La **mini app** è una pagina del bot, aperta dentro Telegram. Ha gli stessi comandi del menu.
+- Gli annunci salvati con la stella sono personali: ogni persona collegata vede solo i suoi.
 - La pagina **Annunci** si filtra per parola, fonte (anche un solo mercato eBay) e prezzo in euro. Cerca in tutto lo storico, cioè 45 giorni. Le altre valute sono convertite con i cambi indicativi di `EURO_RATES` in `config.py`, da aggiornare a mano ogni tanto.
 - La **dashboard del Mac** resta su http://127.0.0.1:8765 e non passa da Funnel.
 - I pulsanti di `/menu` restano come scorta, anche quando la mini app non è raggiungibile.

@@ -9,6 +9,7 @@ from typing import Optional
 import config
 from matching import Matcher, fingerprint
 from sources import QuotaExceeded, Source
+from storage import OUT_OF_PRICE
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +198,15 @@ class Monitor:
     def unit_members(self, unit: str) -> list:
         return [s.id for s in self.sources.values() if source_unit(s) == unit]
 
+    def unit_of(self, source_id: str) -> str:
+        src = self.sources.get(source_id)
+        return source_unit(src) if src else source_id
+
+    def keywords_for(self, src, keywords: Optional[list] = None) -> list:
+        """Le parole da cercare su questa fonte: quelle per tutte le fonti più quelle legate a lei."""
+        unit = source_unit(src)
+        return [k for k in (self.store.keywords() if keywords is None else keywords) if k.covers(unit)]
+
     def enabled_units(self) -> list:
         disabled = self.store.disabled_sources()
         return [u for u in self.units() if any(sid not in disabled for sid in self.unit_members(u))]
@@ -277,7 +287,7 @@ class Monitor:
         return self.quota_pause_until.get(getattr(src, "quota_group", None) or src.id, 0)
 
     def source_state(self, sid: str, now: Optional[float] = None) -> str:
-        """disabled, blocked (403/429), quota, waiting, error oppure ok."""
+        """disabled, blocked (403/429), quota, idle (accesa ma nessuna parola la usa), waiting, error oppure ok."""
         h = self.health[sid]
         if not self.store.is_enabled(sid):
             return "disabled"
@@ -285,6 +295,9 @@ class Monitor:
             return "blocked"
         if self.is_paused_by_quota(self.sources[sid], now):
             return "quota"
+        keywords = self.store.keywords()
+        if keywords and not self.keywords_for(self.sources[sid], keywords):
+            return "idle"
         if h.failures:
             return "error"
         return "ok" if h.last_ok else "waiting"
@@ -323,7 +336,8 @@ class Monitor:
         per_group: dict = {}
         total = 0
         for src in sources:
-            n = src.requests_per_cycle(keywords) if keywords else 0
+            wanted = self.keywords_for(src, keywords)
+            n = src.requests_per_cycle(wanted) if wanted else 0
             total += n
             if getattr(src, "quota_group", None):
                 per_group[src.quota_group] = per_group.get(src.quota_group, 0) + n
@@ -417,18 +431,28 @@ class Monitor:
             stats.skipped_reason = "nessuna parola da monitorare"
             return
         now = time.time()
-        ready = []
+        ready, words = [], {}
         for src in self.active_sources(group):
+            words[src.id] = self.keywords_for(src, keywords)
+            if not words[src.id]:
+                # Alcune fonti ricordano cosa c'era per ogni parola: un ricordo vecchio farebbe sembrare tutto nuovo.
+                forget = getattr(src, "_forget", None)
+                if forget:
+                    forget([])
+                continue
             if self.is_paused_by_quota(src, now):
                 continue
             if self.health[src.id].next_try > now:
                 continue
             ready.append(src)
+        if words and not any(words.values()):
+            stats.skipped_reason = "nessuna parola per questa fonte"
+            return
         if not ready:
             stats.skipped_reason = "nessuna fonte disponibile in questo momento"
             return
 
-        results = await asyncio.gather(*(self._fetch(src, keywords, stats) for src in ready))
+        results = await asyncio.gather(*(self._fetch(src, words[src.id], stats) for src in ready))
         listings = [item for batch in results for item in batch]
         stats.fetched = len(listings)
         self.store.add_api_calls(stats.quota_requests)
@@ -537,13 +561,19 @@ class Monitor:
 
     async def _process(self, listings: list, keywords: list, stats: CycleStats):
         await self._flush_outbox(stats)
-        matcher = Matcher(keywords, [term for _, term in self.store.excludes()])
-        by_title: dict = {}
+        matcher = Matcher(keywords, [term for _, term in self.store.excludes()], self.unit_of)
+        found: dict = {}
+
+        def any_price(item):
+            """La parola trovata senza guardare il prezzo. Lo stesso titolo torna spesso: si calcola una volta."""
+            key = (self.unit_of(item.source), item.title, item.text)
+            if key not in found:
+                found[key] = matcher.match_item(item, any_price=True)
+            return found[key]
+
         matches_by_source: dict = {}
         for item in listings:
-            if (item.title, item.text) not in by_title:
-                by_title[item.title, item.text] = matcher.match_item(item)
-            if by_title[item.title, item.text] is not None:
+            if any_price(item) is not None:
                 matches_by_source[item.source] = matches_by_source.get(item.source, 0) + 1
         best: dict = {}
         for item in listings:
@@ -566,23 +596,29 @@ class Monitor:
         outbox = []
 
         for item in ordered:
-            kw = by_title[item.title, item.text]
-            if kw is None:
+            found_kw = any_price(item)
+            if found_kw is None:
                 continue
             stats.matched += 1
+            kw = matcher.match_item(item)  # None se il prezzo è fuori dai limiti della parola
             if item.item_key in queued:
                 continue
             row = self.store.get_seen(item.item_key)
             if row is not None:
-                if self._is_price_drop(row, item):
+                if kw is not None and self._is_price_drop(row, item):
                     outbox.append(("drop", item, kw, row))
                 elif now - row["last_seen"] > TOUCH_EVERY_SECONDS:
                     self.store.touch_seen(row, item)
                 continue
+            w = kw or found_kw
             if (not config.NOTIFY_OLD_LISTINGS and item.created_at
-                    and item.created_at.timestamp() < max(kw.created_at - lookback, self.catchup_floor)):
+                    and item.created_at.timestamp() < max(max(w.created_at, w.since) - lookback, self.catchup_floor)):
                 continue
             fp = fingerprint(item.seller, item.title)
+            if kw is None:
+                # Ricordato in silenzio: se il prezzo scende dentro i limiti, si avvisa allora.
+                self.store.insert_seen(item, fp, w.term, dup_of=OUT_OF_PRICE)
+                continue
             if config.CROSS_MARKET_DEDUP and item.seller:
                 if fp in cycle_fps:
                     stats.duplicates += 1
@@ -628,6 +664,8 @@ class Monitor:
             else:
                 sent = await self.notifier.send_listing(item, kw.term, old_price=extra["price"])
                 self.store.touch_seen(extra, item, new_price=item.price)
+                if extra["dup_of"]:
+                    self.store.now_notified(item.item_key, kw.term)
                 if not sent:
                     self.store.outbox_add("drop", item, kw.term, old_price=extra["price"])
             if sent:
@@ -637,13 +675,13 @@ class Monitor:
         return matches_by_source
 
     def _current_matcher(self) -> Matcher:
-        return Matcher(self.store.keywords(), [term for _, term in self.store.excludes()])
+        return Matcher(self.store.keywords(), [term for _, term in self.store.excludes()], self.unit_of)
 
     @staticmethod
     def _is_price_drop(row, item) -> bool:
         if config.ON_LISTING_CHANGE != "price_drop":
             return False
-        if item.is_auction or item.price is None or row["price"] is None or row["dup_of"]:
+        if item.is_auction or item.price is None or row["price"] is None or row["dup_of"] not in (None, OUT_OF_PRICE):
             return False
         if item.source != row["source"] or item.currency != row["currency"]:
             return False

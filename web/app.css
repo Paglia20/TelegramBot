@@ -29,6 +29,7 @@ nav button[aria-current="page"] { color: var(--text); border-top-color: var(--ac
 
 .dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--off); }
 .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.dot.idle { background: #2a78d6; }
 .dot.off { background: none; border: 2px solid var(--off); }
 
 .btn { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-weight: 600; }
@@ -65,6 +66,17 @@ input, select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px soli
 .handle { touch-action: none; cursor: grab; display: grid; place-content: center; gap: 4px; }
 .handle i { display: block; width: 20px; height: 2px; background: var(--hint); }
 
+#kw-form { margin-bottom: 4px; }
+.where { min-height: 44px; margin: 0 4px 8px; padding: 0; border: 0; background: none; color: var(--accent); font-size: 14px; text-align: left; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; padding: 4px; background: var(--card); border-radius: 12px; }
+.tabs button { flex: 1; min-height: 44px; border: 0; border-radius: 9px; background: none; color: var(--hint); font-weight: 600; }
+.tabs [aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.star { flex: none; width: 44px; height: 44px; margin-right: -8px; border: 0; background: none; color: var(--hint); font-size: 26px; line-height: 1; }
+.star[aria-pressed="true"] { color: #e0a000; }
+details { margin-top: 14px; background: var(--card); border-radius: 14px; padding: 0 14px; }
+summary { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+details .filters { padding: 0 0 12px; }
+details .hint { margin: 0; padding: 0 0 14px; }
 .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px; background: var(--card); border-radius: 14px; }
 .filters label { min-width: 0; color: var(--hint); font-size: 14px; }
 .filters input, .filters select { margin-top: 4px; color: var(--text); }

@@ -21,8 +21,8 @@ BTN = InlineKeyboardButton
 BACK = [BTN("Indietro", callback_data="m")]
 MAX_TEXT = 3900  # Telegram rifiuta i messaggi oltre 4096 caratteri
 PER_PAGE = 6  # fonti o parole per schermata, per non riempire il telefono di pulsanti
-GREEN, YELLOW, RED, OFF = "\U0001F7E2", "\U0001F7E1", "\U0001F534", "\u26AA"
-STATE_DOTS = {"ok": GREEN, "waiting": YELLOW, "error": RED, "blocked": RED, "quota": RED, "disabled": OFF}
+GREEN, YELLOW, RED, OFF, BLUE = "\U0001F7E2", "\U0001F7E1", "\U0001F534", "\u26AA", "\U0001F535"
+STATE_DOTS = {"ok": GREEN, "waiting": YELLOW, "error": RED, "blocked": RED, "quota": RED, "disabled": OFF, "idle": BLUE}
 FREQUENCIES = [60, 120, 300, 600, 900, 1800, 3600]
 
 
@@ -83,6 +83,8 @@ def source_text(monitor, sid: str) -> str:
     src, h, state = monitor.sources[sid], monitor.health.get(sid), monitor.source_state(sid)
     if state == "disabled":
         return "disattivato"
+    if state == "idle":
+        return "accesa, ma nessuna parola la usa"
     if state == "blocked":
         return f"<b>BLOCCATO dal sito ({h.blocked_status})</b>, riprova alle {_clock(monitor.pause_until(src))}"
     if state == "quota":
@@ -109,11 +111,14 @@ def group_badge(monitor, gid: str) -> str:
     for state, label in (("blocked", "BLOCCATO"), ("error", "ERRORE"), ("quota", "quota finita")):
         if state in on:
             return label
+    if all(s == "idle" for s in on):
+        return "nessuna parola"
     return "in attesa" if all(s == "waiting" for s in on) else "ok"
 
 
 def dot_of(monitor, ids: list) -> str:
-    """Verde: risponde. Giallo: risponde solo in parte, o non ancora controllata. Rosso: non risponde. Bianco: spenta."""
+    """Verde: risponde. Giallo: risponde solo in parte, o non ancora controllata. Rosso: non risponde.
+    Blu: accesa, ma nessuna parola la usa. Bianco: spenta."""
     dots = {STATE_DOTS[monitor.source_state(sid)] for sid in ids} - {OFF}
     if not dots:
         return OFF
@@ -149,6 +154,8 @@ def unit_text(monitor, unit: str) -> str:
         return "spenta"
     if bad and len(bad) < len(ids):
         return f"rispondono {len(ids) - len(bad)} mercati su {len(ids)}"
+    if all(monitor.source_state(sid) == "idle" for sid in ids):
+        return "nessuna parola la usa"
     if not bad:
         waiting = all(monitor.source_state(sid) == "waiting" for sid in ids)
         return "in attesa del primo controllo" if waiting else ""
@@ -169,6 +176,8 @@ def next_text(monitor, gid: str) -> str:
         return "in pausa"
     if all(s in ("disabled", "blocked", "quota") for s in states):
         return "fermo"
+    if all(s in ("disabled", "blocked", "quota", "idle") for s in states):
+        return "nessuna parola"
     left = round(monitor.next_cycle_by_group.get(gid, 0) - time.time())
     return f"tra {left // 60}:{left % 60:02d}" if left > 0 else "in corso"
 
@@ -235,7 +244,7 @@ def view_sources(ctx, page: int = 0):
     monitor = _monitor(ctx)
     items = ranked(monitor)
     page = max(0, min(page, (len(items) - 1) // PER_PAGE))
-    lines = ["<b>Fonti</b>", f"{GREEN} risponde  {YELLOW} in parte o in attesa  {RED} non risponde  {OFF} spenta", ""]
+    lines = ["<b>Fonti</b>", f"{GREEN} risponde  {YELLOW} in parte o in attesa  {RED} non risponde  {BLUE} nessuna parola la usa  {OFF} spenta", ""]
     buttons = []
     for i, (position, unit) in enumerate(items):
         dot = dot_of(monitor, monitor.unit_members(unit))
@@ -401,13 +410,55 @@ def view_timer(ctx, page: int = 0):
 def view_keywords(ctx, page: int = 0):
     store = _store(ctx)
     items, counts = store.keywords(), store.keyword_counts()
-    lines = [f"- {html.escape(k.term)} ({counts.get(k.term, 0)} annunci)" for k in items] or ["Nessuna parola. Aggiungine una."]
-    text = "<b>Parole monitorate</b>\n\n" + "\n".join(lines) + "\n\nTocca una parola per rimuoverla."
-    kb = _paged([BTN(f"Rimuovi: {k.term}"[:60], callback_data=f"kd:{k.id}") for k in items], page, "k")
+    lines = []
+    for k in items:
+        details = [f"{counts.get(k.term, 0)} annunci", *([units_text(k)] if k.units else []), *filter(None, [prices_text(k)])]
+        lines.append(f"- {html.escape(k.term)} ({html.escape(', '.join(details))})")
+    text = ("<b>Parole monitorate</b>\n\n" + "\n".join(lines or ["Nessuna parola. Aggiungine una."])
+            + "\n\nTocca una parola per scegliere dove cercarla, mettere un limite di prezzo o toglierla.")
+    kb = _paged([BTN(k.term[:60], callback_data=f"kw:{k.id}") for k in items], page, "k")
     kb.append([BTN("Aggiungi parola", callback_data="ka"),
                BTN(f"Escluse ({len(store.excludes())})", callback_data="e")])
     kb.append(BACK)
     return fit(text), InlineKeyboardMarkup(kb)
+
+
+def units_text(keyword) -> str:
+    return "solo " + ", ".join(unit_name(u) for u in keyword.units) if keyword.units else "tutte le fonti"
+
+
+def prices_text(keyword) -> str:
+    """Limiti di prezzo in parole, vuoto se non ce ne sono."""
+    low, high = keyword.price_min, keyword.price_max
+    return " ".join([*([f"da {low:g} €"] if low is not None else []), *([f"fino a {high:g} €"] if high is not None else [])])
+
+
+def view_keyword(ctx, keyword_id: int):
+    """Dettaglio di una parola: dove si cerca, limiti di prezzo, rimozione."""
+    k = _store(ctx).keyword(keyword_id)
+    if k is None:
+        return view_keywords(ctx)
+    text = (f"<b>{html.escape(k.term)}</b>\n\nAnnunci trovati: {_store(ctx).keyword_counts().get(k.term, 0)}\n"
+            f"Cerca in: {html.escape(units_text(k))}\nPrezzo: {prices_text(k) or 'nessun limite'}")
+    kb = [[BTN("Dove cercare", callback_data=f"kc:{k.id}"), BTN("Limite di prezzo", callback_data=f"kp:{k.id}")],
+          [BTN("Rimuovi", callback_data=f"kd:{k.id}"), BTN("Indietro", callback_data="k")]]
+    return fit(text), InlineKeyboardMarkup(kb)
+
+
+def view_keyword_units(ctx, keyword_id: int, page: int = 0):
+    monitor, k = _monitor(ctx), _store(ctx).keyword(keyword_id)
+    if k is None:
+        return view_keywords(ctx)
+    text = (f"<b>Dove cercare {html.escape(k.term)}</b>\n\nAdesso: {html.escape(units_text(k))}.\n\n"
+            + ("Tocca una fonte per aggiungerla o toglierla." if k.units else "Tocca una fonte per cercare solo lì. Poi puoi aggiungerne altre.")
+            + " Vale dal prossimo controllo.")
+    page = max(0, min(page, (len(monitor.units()) - 1) // PER_PAGE))
+    kb = _paged([BTN(("\u2705 " if k.units and u in k.units else "") + unit_name(u), callback_data=f"ks:{k.id}:{page}:{u}")
+                 for u in monitor.units()], page, f"kc:{k.id}")
+    if k.units:
+        kb.append([BTN("Cerca in tutte le fonti", callback_data=f"kt:{k.id}")])
+    kb.append([BTN("Indietro", callback_data=f"kw:{k.id}")])
+    return text, InlineKeyboardMarkup(kb)
 
 
 def view_excludes(ctx, page: int = 0):
@@ -427,16 +478,42 @@ def view_recent(ctx):
     monitor = _monitor(ctx)
     lines = ["<b>Ultimi annunci</b>", ""]
     rows = _store(ctx).recent_notified(10)
-    for r in rows:
+    lines += _listing_lines(monitor, rows)
+    if not rows:
+        lines.append("Ancora nessuno. Arrivano solo quelli pubblicati dopo che hai aggiunto la parola.")
+    return fit("\n".join(lines)), InlineKeyboardMarkup([[BTN("Salvati", callback_data="sa"), BTN("Aggiorna", callback_data="r")], BACK])
+
+
+def view_saved(ctx, user_id: int, page: int = 0):
+    """Annunci salvati da questa persona. Ognuna vede solo i suoi."""
+    store = _store(ctx)
+    total = store.saved_count(user_id)
+    page = max(0, min(page, (total - 1) // PER_PAGE)) if total else 0
+    _, rows = store.search_notified(limit=(page + 1) * PER_PAGE, user_id=user_id, only_saved=True)
+    rows = rows[page * PER_PAGE:]
+    lines = [f"<b>Annunci salvati ({total})</b>", "", *_listing_lines(_monitor(ctx), rows, start=page * PER_PAGE + 1)]
+    if not rows:
+        lines.append("Nessuno. Tocca Salva sotto una notifica, o nella pagina Annunci della dashboard.")
+    else:
+        lines.append("Tocca un numero per toglierlo dai salvati.")
+    numbers = [BTN(f"Togli {i}", callback_data=f"sd:{page}:{r['code']}") for i, r in enumerate(rows, page * PER_PAGE + 1)]
+    kb = [numbers[i:i + 3] for i in range(0, len(numbers), 3)]
+    nav = [BTN("\u25C0 Precedenti", callback_data=f"sa:{page - 1}")] if page else []
+    if (page + 1) * PER_PAGE < total:
+        nav.append(BTN("Altri \u25B6", callback_data=f"sa:{page + 1}"))
+    return fit("\n".join(lines)), InlineKeyboardMarkup([*kb, *([nav] if nav else []), [BTN("Indietro", callback_data="r")]])
+
+
+def _listing_lines(monitor, rows: list, start: int = 0) -> list:
+    lines = []
+    for number, r in enumerate(rows, start):
         price = f"{r['price']:.2f} {r['currency'] or ''}".strip() if r["price"] is not None else "prezzo n.d."
         site = monitor.sources[r["source"]].name if r["source"] in monitor.sources else r["source"]
         title = html.escape(r["title"][:90])
         if str(r["url"]).startswith("https://"):
             title = f'<a href="{html.escape(r["url"], quote=True)}">{title}</a>'
-        lines += [title, f"{price}, {html.escape(site)}, {_clock(r['first_seen'])}", ""]
-    if not rows:
-        lines.append("Ancora nessuno. Arrivano solo quelli pubblicati dopo che hai aggiunto la parola.")
-    return fit("\n".join(lines)), InlineKeyboardMarkup([[BTN("Aggiorna", callback_data="r"), *BACK]])
+        lines += [f"{number}. {title}" if start else title, f"{price}, {html.escape(site)}, {_clock(r['first_seen'])}", ""]
+    return lines
 
 
 def view_events(ctx):
