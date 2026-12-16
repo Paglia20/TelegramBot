@@ -204,7 +204,7 @@ Se allarghi una parola ad altre fonti, o alzi il limite di prezzo, non ti arriva
 
 - **Gruppi di fonti.** Ogni fonte, o gruppo di fonti, ha un suo giro indipendente. Se un sito è lento o bloccato, gli altri vanno avanti.
 - **Solo annunci nuovi.** Quando aggiungi una parola, il bot notifica solo gli annunci pubblicati dopo, con un margine di 15 minuti.
-- **Dopo uno spegnimento.** Quando riparte, recupera al massimo le ultime 2 ore (`MAX_CATCHUP_HOURS`). Così, dopo giorni da spento, non ti arriva una valanga di annunci vecchi.
+- **Dopo uno spegnimento.** Quando riparte, recupera al massimo le ultime 2 ore (`MAX_CATCHUP_HOURS`), 3 giorni per i due forum, che sono lenti (`FORUM_CATCHUP_HOURS`). Così, dopo giorni da spento, non ti arriva una valanga di annunci vecchi.
 - **Prezzi.** Se un annuncio già visto abbassa il prezzo, arriva una notifica "Prezzo ribassato". I rialzi vengono ignorati.
 - **Doppioni.** Su eBay lo stesso annuncio visto in più mercati arriva una volta sola. Tra siti diversi invece non si fa deduplica.
 - **Guasti silenziosi.** Se un sito risponde ma il bot non riesce più a leggere gli annunci (il formato è cambiato), la fonte va in errore e lo vedi in /stato e in dashboard.
