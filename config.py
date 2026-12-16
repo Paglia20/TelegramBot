@@ -134,17 +134,23 @@ FORUM_SALE_WORDS = [
 ]
 FORUM_EXCERPT_CHARS = 300      # quanto testo del post mostrare su Telegram
 
-# Parole perenni: si combinano sempre con le parole chiave. Nelle fonti di ALWAYS_UNITS un annuncio passa solo se
-# contiene una parola chiave e almeno una di queste. Servono solo al primo avvio: poi si cambiano dalla mini app,
-# da /menu o dalla dashboard.
-ALWAYS_UNITS = ["ferrarista"]
-ALWAYS_WORDS = [
+# Filtro di vendita: nelle fonti di SALE_UNITS un annuncio passa solo se contiene anche una di queste parole.
+# Spento con SALE_UNITS = [].
+SALE_UNITS = ["ferrarista"]
+SALE_WORDS = [
     "parts", "part", "spares", "pièces", "pièce", "accessoires", "ricambi", "ricambio", "pezzi", "accessori",
     "ersatzteile", "teile", "onderdelen",
     "for sale", "sell", "selling", "vends", "vend", "à vendre", "vendre", "vente", "je me sépare", "je propose", "il me reste",
     "vendo", "vendesi", "in vendita", "verkaufe", "zu verkaufen", "te koop",
     "price", "asking", "prix", "tarif", "prezzo",
 ]
+
+# Parole perenni: per ogni parola chiave si cerca anche "parola chiave + perenne" ("f355" e poi "f355 parts").
+# La lista serve solo al primo avvio: poi si cambia dalla mini app, da /menu o dalla dashboard.
+# Per non moltiplicare le richieste, ogni fonte fa una sola di queste ricerche ogni ALWAYS_SEARCH_SECONDS, a turno.
+ALWAYS_WORDS = ["parts", "car"]
+ALWAYS_SEARCH_SECONDS = 600     # sui siti già lenti (Vinted, Catawiki, Aukro) il doppio del loro ritmo
+EBAY_ALWAYS_SEARCH_SECONDS = 7200  # 17 mercati per volta: più spesso consumerebbe la quota giornaliera di chiamate
 
 GROUP_INTERVALS = {
     "subito": SUBITO_INTERVAL_SECONDS,

@@ -141,6 +141,7 @@ class SubitoSource(Source):
     name = "Subito.it"
     group = "subito"
     quota_group = None
+    by_keyword = True
     country = "IT"
 
     def __init__(self, client: httpx.AsyncClient):
@@ -239,6 +240,10 @@ class SubitoSource(Source):
             state.anchor = None
         listings = [x for x in (to_listing(ad) for ad in ads) if x]
         return listings, requests
+
+    async def search_extra(self, term: str) -> list:
+        ads, _ = await self._list(term, config.SUBITO_PAGE_SIZE)
+        return [x for x in map(to_listing, ads) if x]
 
     async def _staggered(self, index: int, term: str):
         """Le ricerche delle varie parole partono una dopo l'altra, con una pausa casuale."""

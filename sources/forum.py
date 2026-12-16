@@ -254,6 +254,8 @@ class ForumSource(KeywordSource):
         # Feed più pagine, una alla volta e con una pausa in mezzo.
         self.timeout = config.HTTP_TIMEOUT_SECONDS * (len(self.feeds) + config.FORUM_MAX_PAGES_PER_CYCLE)
 
+    by_keyword = False
+
     def requests_per_cycle(self, keywords: list) -> int:
         return len(self.feeds) if keywords else 0
 

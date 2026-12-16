@@ -37,9 +37,10 @@
       <button id="kw-where" class="where" type="button"></button>
       <ul id="keywords" class="list"></ul>
       <h2>Parole perenni</h2>
-      <p class="hint">Si combinano sempre con le parole cercate: un annuncio passa se ha una parola cercata e almeno una di queste. Senza parole qui, nessun filtro.</p>
-      <form id="al-form" class="add"><input id="al" autocomplete="off" maxlength="300" placeholder="Es. parts, pièces, vends" aria-label="Parole perenni da aggiungere"><button class="btn primary">Aggiungi</button></form>
+      <p class="hint">Aggiungono ricerche, non filtrano niente. Con “ferrari f40” e la perenne “parts” cerco sia “ferrari f40” sia “ferrari f40 parts”.</p>
+      <form id="al-form" class="add"><input id="al" autocomplete="off" maxlength="300" placeholder="Es. parts, car" aria-label="Parole perenni da aggiungere"><button class="btn primary">Aggiungi</button></form>
       <button id="al-where" class="where" type="button"></button>
+      <p class="hint" id="al-text"></p>
       <details><summary><span>Elenco</span><small id="al-count"></small></summary><ul id="always" class="list"></ul></details>
       <h2>Parole escluse</h2>
       <p class="hint">Un annuncio con una di queste parole nel titolo viene ignorato.</p>

@@ -71,12 +71,12 @@ Un forum non offre dati in JSON, ma le sue pagine sono pubbliche e il testo dei 
 
 **Sono fonti lente, e solo di auto.** Il 16 dicembre 2026 FerrariChat ha avuto 9 discussioni con movimento in 24 ore, Ferrarista 4 in una settimana. Per questo, dopo uno spegnimento, i forum recuperano fino a 3 giorni (`FORUM_CATCHUP_HOURS`) e non 2 ore come gli altri siti. Serve anche una parola adatta: con "Pokemon" non troveranno mai niente, con "ferrari" quasi tutto.
 
-**Ferrarista: parola nel titolo e parole perenni.** Una discussione passa solo se contiene una tua parola e almeno una **parola perenne** ("pièces", "parts", "vends", "prix"...), nel titolo o nel primo post. La lista e le fonti in cui vale si cambiano dalla mini app, vedi il README. In più, nelle aree 27 (ricambi e accessori) e 11 (libri, modellini e gadget):
+**Ferrarista: parola nel titolo e filtro di vendita.** Una discussione passa solo se contiene una tua parola e almeno una parola di vendita ("pièces", "parts", "vends", "prix"...), nel titolo o nel primo post. La lista è fissa in `config.py` (`SALE_WORDS`, `SALE_UNITS`). In più, nelle aree 27 (ricambi e accessori) e 11 (libri, modellini e gadget):
 
 - la tua parola deve essere nel titolo, non solo nel testo;
 - chi cerca invece di vendere ("cherche", "recherche") viene scartato (`FORUM_WANTED_WORDS`).
 
-Queste due regole valgono per le sezioni con `"title_only": True` in `RSS_SITES`. L'area 25 (auto) non le ha. Il limite: chi vende senza scrivere nessuna parola perenne viene scartato.
+Queste due regole valgono per le sezioni con `"title_only": True` in `RSS_SITES`. L'area 25 (auto) non le ha. Il limite: chi vende senza scrivere nessuna di quelle parole viene scartato.
 
 **FerrariChat Ads** è la vetrina delle auto, separata dal forum. La sua ricerca (`?search=`) non filtra niente, quindi il monitor legge l'elenco intero, che sta in una sola pagina. Siccome la data non c'è e le auto sono poche, ricevi un avviso la prima volta anche per quelle già online. Poi solo per le nuove e per i ribassi.
 

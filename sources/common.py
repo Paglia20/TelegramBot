@@ -52,9 +52,12 @@ class FirstSeenClock:
         known = self._known.setdefault(term, {})
         now = datetime.now(timezone.utc)
         result = {}
+        others = [k for t, k in self._known.items() if t != term]
         for item_id in ids:
             if item_id not in known:
-                known[item_id] = self.OLD if first_time else now
+                # Già visto con un'altra ricerca ("f355" e "f355 parts"): non è una novità.
+                dates = [k[item_id] for k in others if item_id in k]
+                known[item_id] = self.OLD if first_time else min(dates, default=now)
             result[item_id] = known[item_id]
         if len(known) > self.max_ids:
             for key in list(known)[: len(known) - self.max_ids]:
@@ -131,6 +134,8 @@ class KeywordSource(Source):
     """Fonte che fa una ricerca per ogni parola chiave."""
 
     block_pause = 3600
+    by_keyword = True  # False per chi legge le stesse pagine qualunque sia la parola
+    extra_terms = ()   # ricerche con le parole perenni: si fanno ogni tanto, ma i loro ricordi vanno tenuti
 
     def __init__(self, client: httpx.AsyncClient, parallel: int = 2):
         self.client = client
@@ -168,12 +173,16 @@ class KeywordSource(Source):
             await asyncio.sleep(sum(random.uniform(low, high) for _ in range(index)))
         return await self._search(term)
 
+    async def search_extra(self, term: str) -> list:
+        """Una sola ricerca in più, fuori dal giro normale."""
+        return await self._search(term)
+
     def _forget(self, terms: list):
         pass
 
     async def fetch(self, keywords: list) -> FetchResult:
         terms = list(dict.fromkeys(k.term for k in keywords))
-        self._forget(terms)
+        self._forget(terms + list(self.extra_terms))
         started = time.monotonic()
         results = await asyncio.gather(*(self._staggered(i, t) for i, t in enumerate(terms)), return_exceptions=True)
         listings, errors = [], []

@@ -483,32 +483,35 @@ def view_keyword_units(ctx, keyword_id: int, page: int = 0):
 
 
 def always_where_text(store) -> str:
-    return ", ".join(unit_name(u) for u in store.always_units) or "nessuna fonte, quindi il filtro è spento"
+    units = store.always_units
+    return "tutte le fonti" if units is None else ", ".join(unit_name(u) for u in units) or "nessuna fonte"
 
 
 def view_always(ctx, page: int = 0):
-    """Parole perenni: si combinano sempre con le parole chiave, nelle fonti scelte."""
+    """Parole perenni: per ogni parola chiave, ricerche in più nelle fonti scelte."""
     store = _store(ctx)
     items = store.always()
     text = (
-        "<b>Parole perenni</b>\n\nSi combinano sempre con le parole monitorate: un annuncio passa se contiene "
-        "una parola monitorata e almeno una di queste. Senza parole qui, nessun filtro.\n\n"
-        f"Valgono in: {html.escape(always_where_text(store))}.\n\nTocca una parola per toglierla.\n\n"
+        "<b>Parole perenni</b>\n\nAggiungono ricerche, non filtrano niente. Con <b>ferrari f40</b> e la perenne "
+        "<b>parts</b> cerco sia ferrari f40 sia ferrari f40 parts.\n\n"
+        f"Dove: {html.escape(always_where_text(store))}.\n{html.escape(_monitor(ctx).extra_text())}\n\n"
+        "Tocca una parola per toglierla.\n\n"
         + html.escape(", ".join(t for _, t in items) or "Nessuna parola perenne.")
     )
     kb = _paged([BTN(f"Rimuovi: {t}"[:60], callback_data=f"ad:{i}") for i, t in items], page, "al")
-    kb.append([BTN("Aggiungi parola perenne", callback_data="aa"), BTN("Dove valgono", callback_data="aw")])
+    kb.append([BTN("Aggiungi parola perenne", callback_data="aa"), BTN("Dove cercare", callback_data="aw")])
     kb.append([BTN("Indietro", callback_data="k")])
     return fit(text), InlineKeyboardMarkup(kb)
 
 
 def view_always_units(ctx, page: int = 0):
     monitor, store = _monitor(ctx), _store(ctx)
-    text = (f"<b>Dove valgono le parole perenni</b>\n\nAdesso: {html.escape(always_where_text(store))}.\n\n"
-            "Tocca una fonte per aggiungerla o toglierla. Attenzione: su eBay, Subito e simili i titoli sono corti. "
-            "Lì una ricerca come pokemon non troverebbe quasi più niente.")
+    text = (f"<b>Dove cercare con le parole perenni</b>\n\nAdesso: {html.escape(always_where_text(store))}.\n\n"
+            "Tocca una fonte per aggiungerla o toglierla. I forum e FerrariChat Ads li leggo già per intero: "
+            "lì non serve nessuna ricerca in più.")
     page = max(0, min(page, (len(monitor.units()) - 1) // PER_PAGE))
-    kb = _paged([BTN(("\u2705 " if u in store.always_units else "") + unit_name(u), callback_data=f"as:{page}:{u}")
+    units = monitor.units() if store.always_units is None else store.always_units
+    kb = _paged([BTN(("\u2705 " if u in units else "") + unit_name(u), callback_data=f"as:{page}:{u}")
                  for u in monitor.units()], page, "aw")
     kb.append([BTN("Indietro", callback_data="al")])
     return text, InlineKeyboardMarkup(kb)

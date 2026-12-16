@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 import config
-from matching import Matcher, fingerprint
+from matching import Matcher, fingerprint, normalize
 from sources import QuotaExceeded, Source
 from storage import OUT_OF_PRICE
 
@@ -151,6 +151,8 @@ class Monitor:
         self._stopping = False
         self._turn = PriorityTurn(self._group_rank)
         self.backlog: list = []
+        self._extra_next: dict = {}  # fonte -> quando fare la prossima ricerca con le parole perenni
+        self._extra_turn: dict = {}  # fonte -> a che punto è il giro
         self.catchup_floor = self._compute_catchup_floor(config.MAX_CATCHUP_HOURS)
         for src in sources.values():  # le fonti lente recuperano più ore, vedi ForumSource
             if getattr(src, "catchup_hours", None):
@@ -213,6 +215,66 @@ class Monitor:
         """Le parole da cercare su questa fonte: quelle per tutte le fonti più quelle legate a lei."""
         unit = source_unit(src)
         return [k for k in (self.store.keywords() if keywords is None else keywords) if k.covers(unit)]
+
+    def extra_terms(self, src, keywords: Optional[list] = None) -> list:
+        """Le ricerche in più di una fonte: ogni sua parola chiave combinata con ogni parola perenne."""
+        units = self.store.always_units
+        if not getattr(src, "by_keyword", False) or (units is not None and source_unit(src) not in units):
+            return []
+        always = [(word, normalize(word)) for _, word in self.store.always()]
+        return list(dict.fromkeys(f"{k.term} {word}" for word, norm in always for k in self.keywords_for(src, keywords)
+                                  if f" {norm} " not in f" {k.norm} "))
+
+    def extra_text(self) -> str:
+        """Quanto costano le parole perenni adesso, in una frase per mini app, /menu e dashboard."""
+        keywords = self.store.keywords()
+        counts = {source_unit(src): len(self.extra_terms(src, keywords)) for src in self.active_sources()}
+        ebay, sites = counts.pop("ebay", 0), max(counts.values(), default=0)
+        if not ebay and not sites:
+            return "Adesso non c'è nessuna ricerca in più."
+
+        def tour(n, every):
+            minutes = n * every // 60
+            total = f"{minutes} minuti" if minutes < 120 else f"circa {round(minutes / 60)} ore"
+            return f"{n} {'ricerca' if n == 1 else 'ricerche'} in più, una ogni {every // 60} minuti: giro completo in {total}"
+        parts = [tour(sites, config.ALWAYS_SEARCH_SECONDS)] if sites else []
+        if ebay:
+            parts.append("su eBay " + tour(ebay, config.EBAY_ALWAYS_SEARCH_SECONDS))
+        text = "; ".join(parts) + "."
+        return text[0].upper() + text[1:]
+
+    @staticmethod
+    def _extra_every(src) -> int:
+        if getattr(src, "quota_group", None):
+            return config.EBAY_ALWAYS_SEARCH_SECONDS
+        return max(config.ALWAYS_SEARCH_SECONDS, 2 * config.GROUP_INTERVALS.get(source_group(src), 0))
+
+    async def _fetch_extra(self, src, keywords: list, stats: CycleStats) -> list:
+        """Al massimo una ricerca in più per volta, a turno. Se fallisce si passa oltre: il giro normale non ne risente."""
+        terms = self.extra_terms(src, keywords)
+        if getattr(src, "by_keyword", False):
+            src.extra_terms = terms
+        now = time.time()
+        # La prima parte in un momento a caso, così le fonti non cercano tutte insieme.
+        due = self._extra_next.setdefault(src.id, now + random.uniform(0, self._extra_every(src)))
+        if not terms or now < due or self._halted() or self.is_paused_by_quota(src, now) or self.health[src.id].failures:
+            return []
+        self._extra_next[src.id] = now + self._extra_every(src)
+        turn = self._extra_turn.get(src.id, 0)
+        self._extra_turn[src.id] = turn + 1
+        term = terms[turn % len(terms)]
+        stats.add_requests(1, bool(getattr(src, "quota_group", None)))
+        try:
+            found = await asyncio.wait_for(src.search_extra(term), timeout=config.HTTP_TIMEOUT_SECONDS * 4)
+        except QuotaExceeded as exc:
+            await self._on_quota(src, exc)
+            return []
+        except Exception as exc:
+            log.warning("%s: ricerca in più %r fallita: %s", src.name, term, exc)
+            return []
+        log.info("%s: ricerca in più %r, %d annunci letti", src.name, term, len(found))
+        # Senza data non si può dire se è nuovo, e una ricerca diversa fa emergere soprattutto annunci vecchi.
+        return [x for x in found if x.created_at]
 
     def enabled_units(self) -> list:
         disabled = self.store.disabled_sources()
@@ -341,6 +403,7 @@ class Monitor:
     def _make_budget(self, sources: list, requested: int, share: float) -> Budget:
         keywords = self.store.keywords()
         per_group: dict = {}
+        extra: dict = {}  # chiamate al giorno per le ricerche con le parole perenni
         total = 0
         for src in sources:
             wanted = self.keywords_for(src, keywords)
@@ -348,14 +411,17 @@ class Monitor:
             total += n
             if getattr(src, "quota_group", None):
                 per_group[src.quota_group] = per_group.get(src.quota_group, 0) + n
+                if self.extra_terms(src, keywords):
+                    extra[src.quota_group] = extra.get(src.quota_group, 0) + 86400 // self._extra_every(src)
         min_interval = 0
         for quota, calls in per_group.items():
             limit = QUOTA_LIMITS.get(quota)
             if limit and calls:
-                usable = limit * config.EBAY_BUDGET_SAFETY * share
+                full = limit * config.EBAY_BUDGET_SAFETY * share
+                usable = max(full / 2, full - extra.get(quota, 0))
                 min_interval = max(min_interval, math.ceil(calls * 86400 / usable))
         effective = max(requested, min_interval, config.MIN_INTERVAL_SECONDS)
-        return Budget(total, min_interval, requested, effective, total * 86400 // max(effective, 1))
+        return Budget(total, min_interval, requested, effective, total * 86400 // max(effective, 1) + sum(extra.values()))
 
     def budget(self) -> Budget:
         """Riepilogo delle fonti con quota (eBay), come se fossero un gruppo unico."""
@@ -460,6 +526,7 @@ class Monitor:
             return
 
         results = await asyncio.gather(*(self._fetch(src, words[src.id], stats) for src in ready))
+        results += await asyncio.gather(*(self._fetch_extra(src, keywords, stats) for src in ready))
         listings = [item for batch in results for item in batch]
         stats.fetched = len(listings)
         self.store.add_api_calls(stats.quota_requests)
@@ -569,7 +636,6 @@ class Monitor:
     async def _process(self, listings: list, keywords: list, stats: CycleStats):
         await self._flush_outbox(stats)
         matcher = self._matcher(keywords)
-        always_since = self.store.always_since
         found: dict = {}
 
         def any_price(item):
@@ -619,7 +685,7 @@ class Monitor:
                     self.store.touch_seen(row, item)
                 continue
             w = kw or found_kw
-            since = max(w.created_at, w.since, always_since.get(self.unit_of(item.source), 0))
+            since = max(w.created_at, w.since)
             if (not config.NOTIFY_OLD_LISTINGS and item.created_at
                     and item.created_at.timestamp() < max(since - lookback, self._floor_for(item.source))):
                 continue
@@ -688,7 +754,7 @@ class Monitor:
 
     def _matcher(self, keywords: list) -> Matcher:
         return Matcher(keywords, [term for _, term in self.store.excludes()], self.unit_of,
-                       [term for _, term in self.store.always()], self.store.always_units)
+                       config.SALE_WORDS, config.SALE_UNITS)
 
     @staticmethod
     def _is_price_drop(row, item) -> bool:

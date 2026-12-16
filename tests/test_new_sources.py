@@ -461,7 +461,7 @@ class ForumTest(SourceCase):
             with self.subTest(title):
                 self.assertEqual(is_wanted(title, text), expected)
 
-    async def test_ferrarista_keyword_in_title_plus_always_words(self):
+    async def test_ferrarista_keyword_in_title_plus_sale_words(self):
         def topic(number, title, text):
             return (title, f"https://www.ferrarista.club/ferrari-forum/forums/topic/{number}-x/", text, PUB)
         self.body = rss(topic(1, "Jantes F355", "Je vends mes jantes"), topic(2, "Pièces 355, 348", "Bonjour"),
@@ -469,11 +469,11 @@ class ForumTest(SourceCase):
                         topic(5, "Histoire de la F355", "Une belle auto"))
         feeds = config.RSS_SITES["ferrarista"]["feeds"]
         self.assertEqual([f["label"] for f in feeds if f.get("title_only")], ["Ferrari ricambi e accessori", "Ferrari libri e modellini"])
-        keywords, words = [Keyword(1, "f355", "f 355", 0.0)], config.ALWAYS_WORDS
+        keywords, words = [Keyword(1, "f355", "f 355", 0.0)], config.SALE_WORDS
         for feed, always, units, expected in (
                 (feeds[1], words, ["ferrarista"], [1, 2]), (feeds[0], words, ["ferrarista"], [1, 2, 3, 4]),
                 (feeds[1], words, [], [1, 2, 5]), (feeds[1], [], ["ferrarista"], [1, 2, 5])):  # filtro spento
-            matcher = Matcher(keywords, [], always=always, always_units=units)
+            matcher = Matcher(keywords, [], sale_words=always, sale_units=units)
             sites = {**config.RSS_SITES, "ferrarista": {**config.RSS_SITES["ferrarista"], "feeds": [feed]}}
             with patch_config(FORUM_MAX_PAGES_PER_CYCLE=0, RSS_SITES=sites):
                 found = await self.read(ForumSource("ferrarista", self.client()))

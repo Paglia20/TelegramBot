@@ -136,7 +136,7 @@ Le scorciatoie:
 | /aggiungi                     | aggiunge parole da monitorare (più parole separate da virgola)      |
 | /rimuovi                      | toglie una parola                                                    |
 | /escludi, /includi            | aggiunge o toglie parole da escludere                                |
-| /perenni                      | mostra le parole perenni; /perenni jantes, wheels le aggiunge        |
+| /perenni                      | mostra le parole perenni; /perenni parts, car     le aggiunge        |
 | /salvati                      | mostra gli annunci che hai salvato                                   |
 | /timer                        | vedi e cambia le frequenze; /timer 300 imposta insieme i gruppi eBay |
 | /mercati                      | gestisce tutte le fonti                                              |
@@ -175,12 +175,14 @@ Una parola nuova si cerca in tutte le fonti e senza limiti di prezzo. Dalla pagi
 ### I tre campi di parole
 
 - **Parole cercate** (o monitorate): cosa vuoi trovare, per esempio "f355".
-- **Parole perenni**: si combinano sempre con quelle cercate. Nelle fonti scelte un annuncio passa se contiene una parola cercata **e** almeno una perenne, per esempio "f355" e "pièces". C'è già una lista in più lingue, che puoi cambiare come vuoi.
+- **Parole perenni**: aggiungono ricerche, non filtrano niente. Con "ferrari f40" e le perenni "parts" e "car" il monitor cerca "ferrari f40", "ferrari f40 parts" e "ferrari f40 car". Un annuncio trovato due volte arriva una volta sola.
 - **Parole escluse**: se una è nel titolo, l'annuncio viene ignorato.
 
-All'inizio le perenni valgono solo su Ferrarista.club. Puoi scegliere altre fonti, ma su eBay, Subito e simili i titoli sono corti: una ricerca come "pokemon" non troverebbe quasi più niente. Senza parole perenni, o senza fonti scelte, il filtro è spento.
+Le ricerche in più vanno piano apposta, per non consumare la quota di eBay e non farsi bloccare: ogni sito ne fa una ogni 10 minuti (20 o 30 su Aukro, Catawiki e Vinted), ogni mercato eBay una ogni 2 ore, a turno. La ricerca normale mantiene il suo ritmo sui siti; su eBay rallenta di poco. Con 2 parole cercate e 2 perenni le combinazioni sono 4, quindi il giro completo dura 40 minuti sulla maggior parte dei siti e 8 ore su eBay: meglio tenere poche perenni. I tempi sono in `config.py` (`ALWAYS_SEARCH_SECONDS`, `EBAY_ALWAYS_SEARCH_SECONDS`), le fonti si scelgono dalla pagina Parole.
 
-Se allarghi una parola ad altre fonti, togli il filtro delle perenni, o alzi il limite di prezzo, non ti arrivano gli annunci vecchi: solo quelli nuovi da lì in poi.
+Aspettati pochi annunci nuovi: la ricerca semplice è ordinata dal più recente e di solito li contiene già. I forum e FerrariChat Ads vengono letti per intero, quindi lì non c'è nessuna ricerca in più.
+
+Se allarghi una parola ad altre fonti o alzi il limite di prezzo, non ti arrivano gli annunci vecchi: solo quelli nuovi da lì in poi.
 
 ## Come lavora il monitor
 

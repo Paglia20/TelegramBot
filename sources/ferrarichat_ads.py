@@ -56,6 +56,8 @@ class FerrariChatAdsSource(KeywordSource):
     def __init__(self, client=None):
         super().__init__(client or make_client(accept="text/html,application/xhtml+xml", parallel=1), parallel=1)
 
+    by_keyword = False
+
     def requests_per_cycle(self, keywords: list) -> int:
         return 1 if keywords else 0
 

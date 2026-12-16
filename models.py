@@ -28,7 +28,7 @@ class Listing:
     text: str = ""
     excerpt: str = ""
     header: str = ""
-    # Solo per i forum: titolo e primo post senza l'etichetta della sezione, dove si cercano le parole perenni.
+    # Solo per i forum: titolo e primo post senza l'etichetta della sezione, dove si cercano le parole di vendita.
     context: str = ""
 
     @property

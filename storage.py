@@ -124,10 +124,14 @@ class Storage:
         for name, kind in (("sources", "TEXT"), ("since", "REAL"), ("price_min", "REAL"), ("price_max", "REAL")):
             if name not in columns:
                 self.db.execute(f"ALTER TABLE keywords ADD COLUMN {name} {kind}")
-        if self._get("always_units", None) is None:  # prima volta: lista già pronta, poi decide l'utente
+        if not self._get("always_ready", False):  # prima volta: lista già pronta, poi decide l'utente
+            # Per poche ore del 16/12/2026 questa tabella conteneva le parole del filtro di vendita.
+            for term in config.SALE_WORDS:
+                self._remove_term("always", term)
             for term in config.ALWAYS_WORDS:
                 self._add_term("always", term)
-            self._set("always_units", list(config.ALWAYS_UNITS))
+            self._set("always_units", None)
+            self._set("always_ready", True)
         self.db.create_function("item_code", 1, item_code, deterministic=True)
 
     def close(self):
@@ -286,40 +290,25 @@ class Storage:
     def excludes(self) -> list:
         return [(r["id"], r["term"]) for r in self.db.execute("SELECT id, term FROM excludes ORDER BY id")]
 
-    # Parole perenni: nelle fonti scelte un annuncio passa solo se contiene anche una di queste.
+    # Parole perenni: ricerche in più, "parola chiave + perenne", nelle fonti scelte.
 
     def always(self) -> list:
         return [(r["id"], r["term"]) for r in self.db.execute("SELECT id, term FROM always ORDER BY id")]
 
     def add_always(self, term: str) -> bool:
-        added = self._add_term("always", term)
-        if added:
-            self._always_wider(self.always_units)
-        return added
+        return self._add_term("always", term)
 
     def remove_always(self, term_or_id) -> Optional[str]:
-        removed = self._remove_term("always", term_or_id)
-        if removed and not self.always():  # senza parole il filtro è spento
-            self._always_wider(self.always_units)
-        return removed
+        return self._remove_term("always", term_or_id)
 
     @property
-    def always_units(self) -> list:
-        """Fonti in cui valgono le parole perenni. Vuota = filtro spento."""
-        return self._get("always_units", [])
+    def always_units(self) -> Optional[list]:
+        """Fonti in cui fare le ricerche in più. None = tutte, vuota = nessuna."""
+        return self._get("always_units", None)
 
     @always_units.setter
-    def always_units(self, units: list):
-        self._always_wider(set(self.always_units) - set(units))
-        self._set("always_units", list(units))
-
-    @property
-    def always_since(self) -> dict:
-        """Fonte -> quando il filtro è stato allargato: lì gli annunci di prima non sono novità."""
-        return self._get("always_since", {})
-
-    def _always_wider(self, units):
-        self._set("always_since", {**self.always_since, **{u: time.time() for u in units}})
+    def always_units(self, units: Optional[list]):
+        self._set("always_units", None if units is None else list(units))
 
     def get_seen(self, item_key: str):
         return self.db.execute("SELECT * FROM seen WHERE item_key=?", (item_key,)).fetchone()

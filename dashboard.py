@@ -358,9 +358,9 @@ class Dashboard:
         return await self._remove(request, self.store.remove_always)
 
     async def _always_where(self, request: Request) -> Response:
-        """{"sources": [...]}: fonti in cui valgono le parole perenni. [] = nessuna, null = tutte."""
+        """{"sources": [...]}: fonti in cui cercare anche con le parole perenni. [] = nessuna, null = tutte."""
         sources = (await self._json(request)).get("sources", [])
-        self.store.always_units = [] if sources == [] else self._units(sources) or self.monitor.units()
+        self.store.always_units = [] if sources == [] else self._units(sources)
         return JSONResponse({"ok": True})
 
     async def _remove(self, request: Request, remove) -> Response:
@@ -560,7 +560,9 @@ class Dashboard:
             "excludes": [{"id": i, "term": t} for i, t in store.excludes()],
             "always": [{"id": i, "term": t} for i, t in store.always()],
             "always_sources": store.always_units,
-            "always_source_names": ["eBay" if u == "ebay" else group_name(u) for u in store.always_units],
+            "always_source_names": None if store.always_units is None else [
+                "eBay" if u == "ebay" else group_name(u) for u in store.always_units],
+            "always_text": self.monitor.extra_text(),
             "stats": {**store.notification_stats(today_start), "seen_total": store.seen_count(),
                       "clearable": store.clearable_count(), "db_bytes": store.size_bytes()},
             "recent": recent,

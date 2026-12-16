@@ -341,7 +341,7 @@ a:hover { text-decoration: underline; }
         <div class="card-head"><h2>Parole perenni</h2><span class="count" id="al-count"></span></div>
         <div class="card-body">
           <form class="add" id="al-form" autocomplete="off">
-            <input class="input" id="al-input" placeholder="Es. parts, pièces, vends" aria-label="Nuove parole perenni" maxlength="400">
+            <input class="input" id="al-input" placeholder="Es. parts, car" aria-label="Nuove parole perenni" maxlength="400">
             <button class="btn" type="submit">Aggiungi</button>
           </form>
           <div class="chips" id="always"></div>
@@ -661,8 +661,9 @@ a:hover { text-decoration: underline; }
       el('span', { class: 't', text: x.term }),
       el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Togli ' + x.term, html: ICONS.close,
         onclick: () => act(() => api('DELETE', '/api/always/' + x.id), `Tolta: ${x.term}`) }))) : [el('div', { class: 'empty', text: 'Nessuna parola perenne.' })]));
-    $('al-where').textContent = 'Un annuncio passa se ha una parola monitorata e almeno una di queste. Vale in: '
-      + (s.always_source_names.join(', ') || 'nessuna fonte, filtro spento') + '. Le fonti si scelgono dalla mini app o da /menu.';
+    $('al-where').textContent = 'Aggiungono ricerche: "ferrari f40" diventa anche "ferrari f40 parts". Dove: '
+      + (!s.always_source_names ? 'tutte le fonti' : s.always_source_names.join(', ') || 'nessuna fonte') + '. ' + s.always_text
+      + ' Le fonti si scelgono dalla mini app o da /menu.';
   }
   function renderExcludes(s) {
     $('e-count').textContent = s.excludes.length ? String(s.excludes.length) : '';

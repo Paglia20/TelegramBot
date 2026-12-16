@@ -93,7 +93,7 @@ class LocalAccessTest(DashboardTestCase):
         self.assertEqual([x["term"] for x in status["always"]][-2:], ["jantes", "wheels"])
         self.assertEqual(c.delete(f"/api/always/{status['always'][0]['id']}", headers=JSON).status_code, 200)
         self.assertEqual(len(self.store.always()), len(status["always"]) - 1)
-        for sources, code, expected in (([], 200, []), (["ebay"], 200, ["ebay"]), (["boh"], 400, ["ebay"]), (None, 200, self.monitor.units())):
+        for sources, code, expected in (([], 200, []), (["ebay"], 200, ["ebay"]), (["boh"], 400, ["ebay"]), (None, 200, None)):
             self.assertEqual(c.post("/api/always/where", json={"sources": sources}, headers=JSON).status_code, code)
             self.assertEqual(self.store.always_units, expected)
 

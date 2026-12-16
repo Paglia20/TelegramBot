@@ -524,7 +524,7 @@ def _ask(ctx, action: str, value: str) -> str:
         return (f"Limite di prezzo per {k.term}, in euro. Esempi:\n50-200\n-200 (fino a 200)\n50- (da 50 in su)\n"
                 "no (nessun limite)\n\nGli annunci senza prezzo arrivano comunque. /annulla per uscire.")
     ctx.user_data["awaiting"] = {"ka": "kw", "aa": "al"}.get(action, "ex")
-    what = {"ka": "monitorare", "aa": "combinare sempre con quelle monitorate"}.get(action, "escludere")
+    what = {"ka": "monitorare", "aa": "aggiungere a ogni ricerca"}.get(action, "escludere")
     return f"Scrivi le parole da {what}, separate da virgola. /annulla per uscire."
 
 
@@ -589,9 +589,10 @@ def _press(ctx, action: str, value: str, owner: bool):
     if action == "as":
         page, _, unit = value.partition(":")
         if page.isdigit() and unit in monitor.units():
-            chosen = set(store.always_units) ^ {unit}
-            store.always_units = [u for u in monitor.units() if u in chosen]
-            return "" if chosen else "Filtro spento: nessuna fonte scelta.", lambda c: view_always_units(c, int(page))
+            now = monitor.units() if store.always_units is None else store.always_units
+            chosen = set(now) ^ {unit}
+            store.always_units = None if chosen >= set(monitor.units()) else [u for u in monitor.units() if u in chosen]
+            return "" if chosen else "Ricerche in più spente: nessuna fonte scelta.", lambda c: view_always_units(c, int(page))
     if action == "ed" and value.isdigit():
         store.remove_exclude(int(value))
         return "", view_excludes

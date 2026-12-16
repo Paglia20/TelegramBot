@@ -338,16 +338,13 @@
       closeSheet(); renderWords();
     } }));
   }
-  // Le fonti in cui valgono le parole perenni. Qui "nessuna" è una scelta valida: spegne il filtro.
+  // Dove cercare anche con le parole perenni. Qui "nessuna" è una scelta valida: spegne le ricerche in più.
   function pickAlwaysWhere() {
     const picker = wherePicker(state.always_sources);
-    openWordSheet('Dove valgono le parole perenni',
-      el('p', { class: 'hint', text: 'Nessuna fonte: filtro spento. Su eBay, Subito e simili i titoli sono corti: lì una ricerca come pokemon non troverebbe quasi più niente.' }),
-      picker.box, el('button', { class: 'btn primary wide', type: 'button', text: 'Salva', onclick: async () => {
-        const sources = picker.chosen();
-        if (!sources && !await ask('Le parole perenni varranno ovunque, anche su eBay e Subito. Gli annunci che non le contengono non ti arriveranno. Continuo?')) return;
-        act(async () => { await api('POST', '/api/always/where', { sources }); closeSheet(); }, 'Salvato');
-      } }));
+    openWordSheet('Dove cercare con le parole perenni',
+      el('p', { class: 'hint', text: 'I forum e FerrariChat Ads li leggo già per intero: lì non serve nessuna ricerca in più. Nessuna fonte scelta: ricerche in più spente.' }),
+      picker.box, el('button', { class: 'btn primary wide', type: 'button', text: 'Salva', onclick: () =>
+        act(async () => { await api('POST', '/api/always/where', { sources: picker.chosen() }); closeSheet(); }, 'Salvato') }));
   }
   function renderWords() {
     $('kw-where').textContent = `Cerca in: ${newWhere ? unitNames(newWhere) : 'tutte le fonti'}. Cambia`;
@@ -356,7 +353,8 @@
     fill('keywords', state.keywords.map(k => el('li', { class: 'tap' }, el('button', { class: 'row', type: 'button', onclick: () => editWord(k) },
       el('span', { class: 'grow' }, el('strong', { text: k.term }), el('small', { text: [`${k.notified} ${k.notified === 1 ? 'annuncio' : 'annunci'}`,
         k.sources ? `solo ${unitNames(k.sources)}` : 'tutte le fonti', priceText(k)].filter(Boolean).join(', ') }))))), 'Nessuna parola. Aggiungine una per iniziare.');
-    $('al-where').textContent = `Valgono in: ${state.always_sources.length ? unitNames(state.always_sources) : 'nessuna fonte (filtro spento)'}. Cambia`;
+    $('al-where').textContent = `Cerca in: ${!state.always_sources ? 'tutte le fonti' : state.always_sources.length ? unitNames(state.always_sources) : 'nessuna fonte'}. Cambia`;
+    $('al-text').textContent = state.always_text;
     $('al-count').textContent = `${state.always.length} ${state.always.length === 1 ? 'parola' : 'parole'}`;
     fill('always', state.always.map(x => row(x.term, '', '/api/always/' + x.id)), 'Nessuna parola perenne.');
     fill('excludes', state.excludes.map(x => row(x.term, '', '/api/excludes/' + x.id)), 'Nessuna parola esclusa.');

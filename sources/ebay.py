@@ -130,6 +130,7 @@ def _legacy_id(item: dict) -> Optional[str]:
 
 class EbaySource(Source):
     quota_group = "ebay"
+    by_keyword = True
 
     def __init__(self, market_id: str, auth: EbayAuth, client: httpx.AsyncClient, group: str = "ebay"):
         self.id = market_id
@@ -166,6 +167,15 @@ class EbaySource(Source):
             log.warning("%s: query parziale fallita: %s", self.name, err)
         return FetchResult(listings=listings, requests=requests)
 
+    async def search_extra(self, term: str) -> list:
+        """Una pagina sola e una sola chiamata, per le ricerche con le parole perenni."""
+        listings = [x for x in map(self._to_listing, await self._search(_clean_term(term), offset=0)) if x]
+        return self._outside_covered(listings) if self.world else listings
+
+    @staticmethod
+    def _outside_covered(listings: list) -> list:
+        return [x for x in listings if x.location_country and x.location_country not in COVERED_COUNTRIES]
+
     async def _fetch_query(self, query: str):
         since = self._last_fetch.get(query)
         started = datetime.now(timezone.utc)
@@ -191,7 +201,7 @@ class EbaySource(Source):
             self._page_size[query] = new_size
         self._last_fetch[query] = started
         if self.world:
-            listings = [x for x in listings if x.location_country and x.location_country not in COVERED_COUNTRIES]
+            listings = self._outside_covered(listings)
         return listings, requests
 
     async def _search(self, query: str, offset: int, limit: int = 0, retry_auth: bool = True) -> list:

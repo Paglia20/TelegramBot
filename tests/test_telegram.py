@@ -339,6 +339,7 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ui.parse_prices(text), expected, text)
 
     async def test_always_words(self):
+        self.assertEqual([t for _, t in self.store.always()], config.ALWAYS_WORDS)
         first_id, first = self.store.always()[0]
         self.assertIn(first, (await self.press("al")).edits[-1][0])
         await self.press(f"ad:{first_id}")
@@ -347,11 +348,11 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         await ui.on_text(FakeUpdate(self.chat, text="jantes, wheels"), self.ctx())
         self.assertEqual([t for _, t in self.store.always()][-2:], ["jantes", "wheels"])
         self.store.always_units = []
-        await self.press("as:0:ebay")
-        self.assertEqual(self.store.always_units, ["ebay"])
+        await self.press("as:0:ebay")  # qui eBay è l'unica fonte: sceglierla vuol dire "tutte"
+        self.assertIsNone(self.store.always_units)
         query = await self.press("as:0:ebay")
         self.assertEqual(self.store.always_units, [])
-        self.assertIn("spento", query.notice)
+        self.assertIn("spente", query.notice)
 
     async def test_excludes_commands(self):
         await ui.cmd_escludi(FakeUpdate(self.chat), self.ctx(["cover,", "custodia"]))

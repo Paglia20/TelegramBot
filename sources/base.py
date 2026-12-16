@@ -24,6 +24,7 @@ class Source(ABC):
     quota_group: le fonti che condividono una quota giornaliera ("ebay"), oppure None.
     country: paese, per la dashboard.
     timeout: tempo massimo per un fetch completo, in secondi.
+    by_keyword: True se il sito fa una ricerca per parola, e quindi ha search_extra(term).
     """
     id: str
     name: str
@@ -31,6 +32,7 @@ class Source(ABC):
     quota_group: Optional[str] = None
     country: str = ""
     timeout: float = 50.0
+    by_keyword: bool = False
 
     @abstractmethod
     def requests_per_cycle(self, keywords: list) -> int:
