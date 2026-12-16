@@ -1,11 +1,14 @@
 """Prova a mano la fonte Subito.it, senza bot e senza Telegram.
 
-Uso: python check_subito.py "ferrari f40"
+Uso: python scripts/check_subito.py "ferrari f40"
 Fa una ricerca vera, mostra i primi annunci, poi un controllo delle novità.
 """
 import asyncio
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # il codice del bot sta in src/
 
 from models import Keyword
 from matching import normalize

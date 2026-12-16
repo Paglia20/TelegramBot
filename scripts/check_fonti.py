@@ -1,15 +1,18 @@
 """Prova a mano le nuove fonti, senza bot e senza Telegram.
 
 Uso:
-  python check_fonti.py "ferrari f40"              (tutte le nuove fonti)
-  python check_fonti.py "ferrari f40" olx          (solo una)
+  python scripts/check_fonti.py "ferrari f40"              (tutte le nuove fonti)
+  python scripts/check_fonti.py "ferrari f40" olx          (solo una)
 Fonti: marktplaats, 2dehands, olx, kleinanzeigen, gumtree, willhaben, ricardo, catawiki, vinted,
-bazos, aukro, sbazar, ferrarichat, ferrarista, ferrarichat_ads. Per eBay usa check_ebay.py.
+bazos, aukro, sbazar, ferrarichat, ferrarista, ferrarichat_ads. Per eBay usa scripts/check_ebay.py.
 Fa una ricerca vera per fonte e mostra i primi annunci letti.
 """
 import asyncio
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # il codice del bot sta in src/
 
 from matching import contains_phrase, normalize
 from models import Keyword

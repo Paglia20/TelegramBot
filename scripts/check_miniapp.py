@@ -1,6 +1,6 @@
 """Controlla da fuori che la mini app sia raggiungibile e chiusa a chi non è autorizzato.
 
-Uso, con il bot acceso:  .venv/bin/python check_miniapp.py
+Uso, con il bot acceso:  .venv/bin/python scripts/check_miniapp.py
 Non usa e non stampa il token del bot.
 """
 import re
@@ -8,8 +8,11 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # il codice del bot sta in src/
 
 import config
 from miniapp import public_host

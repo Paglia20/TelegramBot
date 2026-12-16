@@ -1,6 +1,10 @@
 import asyncio
+import sys
+from pathlib import Path
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))  # il codice del bot sta in src/
 
 import config
 from matching import Matcher, normalize

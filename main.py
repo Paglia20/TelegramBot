@@ -2,10 +2,13 @@ import asyncio
 import logging
 import logging.handlers
 import sys
+from pathlib import Path
 
 import httpx
 from telegram import Update
 from telegram.ext import AIORateLimiter, Application, ApplicationBuilder
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))  # il codice del bot sta in src/
 
 import config
 import telegram_ui

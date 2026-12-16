@@ -3,7 +3,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent  # la cartella del progetto, sopra src/
+DATA_DIR = BASE_DIR / "data"  # database, copie di sicurezza e log: mai su GitHub
 load_dotenv(BASE_DIR / ".env")
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
@@ -12,7 +13,7 @@ EBAY_CLIENT_ID = os.getenv("EBAY_CLIENT_ID", "").strip()
 EBAY_CLIENT_SECRET = os.getenv("EBAY_CLIENT_SECRET", "").strip()
 EBAY_ENV = os.getenv("EBAY_ENV", "production").strip().lower()
 EBAY_SANDBOX = EBAY_ENV == "sandbox"
-DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / ("monitor-sandbox.db" if EBAY_SANDBOX else "monitor.db"))))
+DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / ("monitor-sandbox.db" if EBAY_SANDBOX else "monitor.db"))))
 
 EBAY_MARKETS = {
     "EBAY_IT": {"name": "eBay Italia", "country": "IT"},
@@ -181,7 +182,7 @@ SOURCE_PRIORITY = [
 # Siti chiesti ma che rifiutano il monitor (vedi docs/Tabella-Fonti.md): il pannello li nomina e basta.
 UNAVAILABLE_SOURCES = ["Wallapop", "Leboncoin", "OLX", "Milanuncios"]
 
-LOG_FILE = BASE_DIR / "logs" / "monitor.log"
+LOG_FILE = DATA_DIR / "logs" / "monitor.log"
 LOG_FILE_MAX_BYTES = 2_000_000
 LOG_FILE_BACKUPS = 5
 

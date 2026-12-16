@@ -49,6 +49,19 @@ Le chiavi stanno solo nel `.env`, che non va mai nel commit.
 
 Avvio: `python main.py`. Per fermarlo: Ctrl+C, il bot chiude in ordine e salva lo stato.
 
+### Com'è organizzata la cartella
+
+| Cartella o file       | Cosa contiene                                                             |
+| --------------------- | ------------------------------------------------------------------------- |
+| `main.py`             | avvio del bot                                                             |
+| `src/`                | il codice del bot; `src/config.py` sono le impostazioni                   |
+| `src/sources/`        | un file per ogni sito di annunci                                          |
+| `web/`                | le pagine della dashboard e della mini app                                |
+| `scripts/`            | controlli a mano, per esempio `python scripts/check_subito.py "ferrari f40"` |
+| `tests/`              | i test: `python -m pytest` (serve `pip install -r requirements-dev.txt`)  |
+| `data/`               | database, copie di sicurezza e log. Non va su GitHub                      |
+| `docs/`               | documentazione personale. Non va su GitHub                                |
+
 ## Dashboard
 
 Ci sono due dashboard. Mostrano gli stessi dati e comandano lo stesso bot: una parola aggiunta dal telefono compare subito anche sul computer. Funzionano solo mentre il bot è acceso.
@@ -83,7 +96,7 @@ Con il bot acceso apri http://127.0.0.1:8765. La pagina si aggiorna da sola.
 - **Ultimi annunci notificati**: gli ultimi 20, con il link.
 - **Eventi**: cosa sta facendo il bot. "Solo avvisi ed errori" nasconde il resto.
 
-**Frequenze.** Puoi rallentare un sito, ma non andare più veloce del valore in `config.py`, per non pesare sul sito. Per eBay il limite dipende dalla quota. `/timer` nel bot cambia insieme i due gruppi eBay.
+**Frequenze.** Puoi rallentare un sito, ma non andare più veloce del valore in `src/config.py`, per non pesare sul sito. Per eBay il limite dipende dalla quota. `/timer` nel bot cambia insieme i due gruppi eBay.
 
 **Se non si apre**: controlla che il bot sia acceso. Se la porta 8765 è occupata, scegline un'altra con `DASHBOARD_PORT` nel `.env`.
 
@@ -105,7 +118,7 @@ Si apre dal pulsante **Dashboard** accanto al campo di testo, dalla prima riga d
 - **Fonte**: un sito, tutto eBay o un solo mercato eBay.
 - **Prezzo da, fino a**: in euro. Puoi riempire anche uno solo dei due campi.
 - I filtri si sommano e cercano in tutto lo storico, cioè negli ultimi 45 giorni, non solo tra gli ultimi arrivati. "Togli filtri" li azzera.
-- I prezzi in altre valute vengono convertiti con i cambi scritti in `EURO_RATES`, in `config.py`. Sono indicativi e non si aggiornano da soli.
+- I prezzi in altre valute vengono convertiti con i cambi scritti in `EURO_RATES`, in `src/config.py`. Sono indicativi e non si aggiornano da soli.
 - Con un filtro sul prezzo non vedi gli annunci senza prezzo, per esempio quelli di Catawiki.
 
 I filtri servono a cercare: non cambiano le notifiche che ricevi. Per quelle ci sono le fonti e i prezzi di ogni parola, spiegati in [Parole, fonti e prezzi](#parole-fonti-e-prezzi).
@@ -123,7 +136,7 @@ I filtri servono a cercare: non cambiano le notifiche che ricevi. Per quelle ci 
 /menu apre il pannello a pulsanti, che funziona dovunque giri il bot (Mac o Raspberry). La prima schermata divide le fonti in tre gruppi: quelle che **non rispondono**, quelle **attive** e quelle **spente**. Verde vuol dire che la fonte risponde, giallo che risponde solo in parte o aspetta il primo controllo, rosso che non risponde, blu che è accesa ma nessuna parola la usa, bianco che è spenta. Il numero è la priorità. Da lì:
 
 - **Fonti**: tocca una fonte per vederne lo stato, controllarla subito, accenderla o spegnerla, cambiarne frequenza e priorità. Per eBay puoi scegliere anche i singoli mercati.
-- **Priorità**: tocca una fonte e spostala con Su, Giù, Per prima, Per ultima. "Ordine iniziale" torna a `SOURCE_PRIORITY` in `config.py`.
+- **Priorità**: tocca una fonte e spostala con Su, Giù, Per prima, Per ultima. "Ordine iniziale" torna a `SOURCE_PRIORITY` in `src/config.py`.
 - **Parole**: aggiungi e togli, anche le parole escluse. Tocca una parola per le sue fonti e il suo limite di prezzo.
 - **Ultimi annunci**, con dentro i **Salvati**, e **Pausa**.
 - **Altro**: controllo immediato di tutto, frequenze, avvisi, stato completo, persone e [Clear Database](#il-database) (solo per il proprietario).
@@ -179,7 +192,7 @@ Una parola nuova si cerca in tutte le fonti e senza limiti di prezzo. Dalla pagi
 - **Parole perenni**: aggiungono ricerche, non filtrano niente. Con "ferrari f40" e le perenni "parts" e "car" il monitor cerca "ferrari f40", "ferrari f40 parts" e "ferrari f40 car". Un annuncio trovato due volte arriva una volta sola.
 - **Parole escluse**: se una è nel titolo, l'annuncio viene ignorato.
 
-Le ricerche in più vanno piano apposta, per non consumare la quota di eBay e non farsi bloccare: ogni sito ne fa una ogni 10 minuti (20 o 30 su Aukro, Catawiki e Vinted), ogni mercato eBay una ogni 2 ore, a turno. La ricerca normale mantiene il suo ritmo sui siti; su eBay rallenta di poco. Con 2 parole cercate e 2 perenni le combinazioni sono 4, quindi il giro completo dura 40 minuti sulla maggior parte dei siti e 8 ore su eBay: meglio tenere poche perenni. I tempi sono in `config.py` (`ALWAYS_SEARCH_SECONDS`, `EBAY_ALWAYS_SEARCH_SECONDS`), le fonti si scelgono dalla pagina Parole.
+Le ricerche in più vanno piano apposta, per non consumare la quota di eBay e non farsi bloccare: ogni sito ne fa una ogni 10 minuti (20 o 30 su Aukro, Catawiki e Vinted), ogni mercato eBay una ogni 2 ore, a turno. La ricerca normale mantiene il suo ritmo sui siti; su eBay rallenta di poco. Con 2 parole cercate e 2 perenni le combinazioni sono 4, quindi il giro completo dura 40 minuti sulla maggior parte dei siti e 8 ore su eBay: meglio tenere poche perenni. I tempi sono in `src/config.py` (`ALWAYS_SEARCH_SECONDS`, `EBAY_ALWAYS_SEARCH_SECONDS`), le fonti si scelgono dalla pagina Parole.
 
 Aspettati pochi annunci nuovi: la ricerca semplice è ordinata dal più recente e di solito li contiene già. I forum e FerrariChat Ads vengono letti per intero, quindi lì non c'è nessuna ricerca in più.
 
@@ -206,7 +219,7 @@ Se imposti un timer più corto di quanto la quota permette, il bot usa comunque 
 
 ## Il database
 
-Tutto sta in un solo file, `monitor.db`. È pensato per restare acceso 24 ore su 24 senza manutenzione:
+Tutto sta in un solo file, `data/monitor.db`. È pensato per restare acceso 24 ore su 24 senza manutenzione:
 
 - ogni 6 ore il bot toglie gli annunci che non compaiono più nelle ricerche da 45 giorni (`SEEN_RETENTION_DAYS`). Lo spazio liberato viene riusato, quindi il file smette di crescere;
 - gli annunci salvati non scadono;
@@ -220,10 +233,10 @@ Tutto sta in un solo file, `monitor.db`. È pensato per restare acceso 24 ore su
 
 Di ogni annuncio cancellato resta solo un codice, per 45 giorni da quando sparisce dalle ricerche. Serve a non rimandarti come nuovi tutti gli annunci ancora online. Per quegli annunci però non ricevi più l'avviso se il prezzo scende.
 
-Prima di cancellare, il bot copia il database nella cartella `backup` e tiene le ultime 3 copie. Se la copia non riesce, non cancella niente. Per tornare indietro ferma il bot e, al posto di `NOME-COPIA`, scrivi il nome del file:
+Prima di cancellare, il bot copia il database nella cartella `data/backup` e tiene le ultime 3 copie. Se la copia non riesce, non cancella niente. Per tornare indietro ferma il bot e, al posto di `NOME-COPIA`, scrivi il nome del file:
 
 ```bash
-rm -f monitor.db-wal monitor.db-shm && cp backup/NOME-COPIA.db monitor.db
+rm -f data/monitor.db-wal data/monitor.db-shm && cp data/backup/NOME-COPIA.db data/monitor.db
 ```
 
 ## Ritmo e cortesia verso i siti
@@ -235,13 +248,13 @@ Il monitor non interroga i siti a ritmo di metronomo:
 - al massimo 1-2 richieste contemporanee per sito;
 - dopo un 403 o 429 il bot si ferma su quel sito per un'ora, senza insistere.
 
-Non serve a nascondere il bot. Il monitor si presenta sempre con lo stesso User-Agent onesto, "annunci-monitor/2.0 (uso personale)". Serve a pesare poco sui siti e a evitare i picchi di richieste, che sono la prima cosa che fa scattare i limiti. Non usiamo finti browser, proxy o trucchi per superare i controlli anti-bot (vedi `docs/protezioni-anti-bot.md`).
+Non serve a nascondere il bot. Il monitor si presenta sempre con lo stesso User-Agent onesto, "annunci-monitor/2.0 (uso personale)". Serve a pesare poco sui siti e a evitare i picchi di richieste, che sono la prima cosa che fa scattare i limiti. Non usiamo finti browser, proxy o trucchi per superare i controlli anti-bot (i dettagli sono in `docs/protezioni-anti-bot.md`, una cartella che resta solo sul computer).
 
 ## Configurazione
 
-Parole, esclusioni, timer, fonti spente e storico stanno nel database `monitor.db`. Si cambiano dal bot o dalla dashboard.
+Parole, esclusioni, timer, fonti spente e storico stanno nel database `data/monitor.db`. Si cambiano dal bot o dalla dashboard.
 
-Le impostazioni tecniche stanno in `config.py`. Le principali:
+Le impostazioni tecniche stanno in `src/config.py`. Le principali:
 
 | Impostazione                                                                       | Cosa regola                                                                          |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -260,7 +273,7 @@ Le impostazioni tecniche stanno in `config.py`. Le principali:
 
 ## Stato delle fonti
 
-Aggiornato al 15 dicembre 2026. Prove, limiti e robots.txt di ogni sito sono in `docs/Tabella-Fonti.md`.
+Aggiornato al 15 dicembre 2026. Prove, limiti e robots.txt di ogni sito sono in `docs/Tabella-Fonti.md`, che resta solo sul computer.
 
 ### Funzionanti
 

@@ -386,7 +386,7 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
 
 class OutsideCheckTest(MiniAppCase):
     def test_check_script(self):
-        import check_miniapp
+        from scripts import check_miniapp
         self.assertTrue(all(ok for ok, _ in check_miniapp.check(self.client())))
         mac = TestClient(self.miniapp.dashboard.app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 1))
         self.assertFalse(all(ok for ok, _ in check_miniapp.check(mac)))
