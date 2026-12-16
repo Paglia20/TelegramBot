@@ -1,6 +1,6 @@
 # Monitor annunci
 
-Bot personale che controlla gli annunci su eBay, Subito.it e altri siti di annunci europei, cerca le parole che scegli tu e ti avvisa su Telegram quando esce un annuncio nuovo o quando un prezzo scende. Si gestisce da Telegram (anche dal telefono) e da una dashboard nel browser.
+Bot personale che controlla gli annunci su eBay, Subito.it e altri siti di annunci europei, cerca le parole che scegli tu e ti avvisa su Telegram quando esce un annuncio nuovo o quando un prezzo scende. Si gestisce da una dashboard, che hai sia nel browser del computer sia sul telefono dentro Telegram, e da un menu a pulsanti nel bot.
 
 Progetto didattico per uso personale.
 
@@ -15,8 +15,6 @@ Progetto didattico per uso personale.
 7. [Ritmo e cortesia verso i siti](#ritmo-e-cortesia-verso-i-siti)
 8. [Configurazione](#configurazione)
 9. [Stato delle fonti](#stato-delle-fonti)
-10. [Prove, test e log](#prove-test-e-log)
-11. [Documenti di progetto](#documenti-di-progetto)
 
 ## Cosa fa
 
@@ -25,7 +23,8 @@ Progetto didattico per uso personale.
 - Ti manda una notifica per ogni annuncio nuovo e quando un annuncio già visto abbassa il prezzo.
 - Ricorda cosa ha già visto, così non ti manda due volte lo stesso annuncio.
 - Ti avvisa se una fonte si blocca o se smette di leggere gli annunci senza dare errori.
-- Ogni fonte ha il suo ritmo: Subito ogni minuto, le altre ogni 2-5 minuti, eBay in base alla sua quota.
+- Ogni fonte ha il suo ritmo: Subito ogni minuto, le altre ogni 2-15 minuti, eBay in base alla sua quota.
+- Nei forum Ferrari legge anche il testo delle discussioni e ti avvisa delle risposte nuove.
 
 ## Installazione e avvio
 
@@ -43,7 +42,7 @@ Poi crea il file `.env` partendo da `.env.example` e riempilo:
 - `CHAT_ID`: il tuo ID Telegram (il bot te lo dice con /id).
 - `EBAY_CLIENT_ID` e `EBAY_CLIENT_SECRET`: le chiavi dell'app eBay. Senza, il bot gira lo stesso ma senza eBay.
 - `EBAY_ENV`: `production` (normale) o `sandbox` (prove).
-- `DASHBOARD_PUBLIC_URL` e `DASHBOARD_PORT`: facoltativi, vedi [Dashboard](#dashboard).
+- `MINIAPP_URL`, `DASHBOARD_PORT`, `MINIAPP_PORT` e `DASHBOARD_PUBLIC_URL`: facoltativi, vedi [Dashboard](#dashboard).
 
 Le chiavi stanno solo nel `.env`, che non va mai nel commit.
 
@@ -51,31 +50,109 @@ Avvio: `python main.py`. Per fermarlo: Ctrl+C, il bot chiude in ordine e salva l
 
 ## Dashboard
 
-Mentre il bot gira, apri http://127.0.0.1:8765 nel browser del computer dove gira. Vedi:
+Ci sono due dashboard. Mostrano gli stessi dati e comandano lo stesso bot: una parola aggiunta dal telefono compare subito anche sul computer. Funzionano solo mentre il bot è acceso.
 
-- se il bot è attivo, quando parte il prossimo giro di ogni fonte e quanta quota eBay resta;
-- lo stato di ogni fonte (attiva, in pausa, bloccata, in errore);
-- le parole, le esclusioni, gli ultimi annunci trovati e gli eventi recenti;
-- la coda delle notifiche non ancora consegnate (diventa rossa se è ferma da più di 10 minuti).
+| | Dashboard del computer | Mini app sul telefono |
+|---|---|---|
+| Dove si apre | nel browser del computer dove gira il bot | dentro Telegram, dal bot |
+| Indirizzo | http://127.0.0.1:8765 | pulsante **Dashboard** nella chat |
+| Chi entra | chi usa quel computer | il proprietario e gli invitati |
+| Passa da internet | no | sì, con Tailscale Funnel |
+| Si attiva | da sola | impostando `MINIAPP_URL` |
+| Priorità delle fonti e persone | no | sì |
+| Filtri sugli annunci | no | sì |
 
-Da lì puoi anche mettere in pausa, aggiungere o togliere parole ed esclusioni, accendere o spegnere fonti. Le fonti sono divise in due riquadri, "Siti di annunci" ed "eBay": accanto a ogni sito o gruppo eBay trovi tra quanto parte il prossimo giro, la frequenza (modificabile), il pulsante per controllare subito e l'interruttore. Per i siti la frequenza in `config.py` è la più veloce ammessa; per eBay il limite dipende dalla quota. `/timer` su Telegram imposta insieme i due gruppi eBay. Se la porta 8765 è occupata, cambiala con `DASHBOARD_PORT` nel `.env`.
+Se nessuna delle due è raggiungibile, resta `/menu` nel bot.
 
-La dashboard web si apre solo da quel computer. Dal telefono si usa il pannello Telegram, qui sotto: ha gli stessi comandi e non espone nulla su internet.
+### Cosa vogliono dire i colori e gli stati
 
-### Dashboard da un altro dispositivo (facoltativo, spento)
+| Colore | Significato |
+|---|---|
+| verde | la fonte risponde |
+| giallo | risponde solo una parte dei mercati, oppure aspetta il primo controllo |
+| rosso | non risponde |
+| grigio o vuoto | l'hai spenta tu |
 
-Metti in `DASHBOARD_PUBLIC_URL` l'indirizzo pubblico del server (per esempio quello del tunnel Cloudflare, quando il bot girerà su un Raspberry). Da quel momento /dashboard ti manda un link personale: vale 10 minuti, si usa una volta sola, e il browser con cui lo apri resta collegato per 30 giorni. Chi apre l'indirizzo senza link vede solo "accesso richiesto". /revoca_dashboard scollega tutti i browser. Usa sempre un indirizzo https.
+Quando una fonte è rossa, accanto c'è il motivo:
+
+- **Bloccata dal sito (403 o 429)**: il sito ha rifiutato il bot. Il bot si ferma su quel sito e mostra a che ora riprova. Non devi fare niente.
+- **Errore**: il sito non risponde, oppure il formato delle pagine è cambiato. Il bot riprova da solo, con attese sempre più lunghe.
+- **Quota finita**: vale solo per eBay. Riprende quando la quota si azzera.
+
+### Dashboard del computer
+
+Con il bot acceso apri http://127.0.0.1:8765. La pagina si aggiorna da sola.
+
+- **In alto**: lo stato del monitor, che diventa rosso anche quando Telegram non riceve le notifiche da più di 10 minuti. Accanto, il pulsante **Pausa** e **Controlla tutto**, che fa partire subito un controllo di tutte le fonti.
+- **Chiamate eBay rimaste oggi**: quanta quota resta, quando si azzera e quanta ne userai al ritmo attuale.
+- **Annunci notificati e doppioni evitati oggi.**
+- **Siti di annunci**: una riga per sito, con stato, prossimo controllo, frequenza, pulsante per controllarlo subito e interruttore.
+- **eBay**: due gruppi, veloci e lenti, per restare nella quota. Clicca sul nome per accendere o spegnere i singoli mercati.
+- **Parole monitorate e parole escluse**: scrivi una o più parole separate da virgola.
+- **Ultimi annunci notificati**: gli ultimi 20, con il link.
+- **Eventi**: cosa sta facendo il bot. "Solo avvisi ed errori" nasconde il resto.
+
+**Frequenze.** Puoi rallentare un sito, ma non andare più veloce del valore in `config.py`, per non pesare sul sito. Per eBay il limite dipende dalla quota. `/timer` nel bot cambia insieme i due gruppi eBay.
+
+**Se non si apre**: controlla che il bot sia acceso. Se la porta 8765 è occupata, scegline un'altra con `DASHBOARD_PORT` nel `.env`.
+
+### Mini app sul telefono
+
+Si apre dal pulsante **Dashboard** accanto al campo di testo, dalla prima riga di `/menu` oppure con `/dashboard`. In alto ci sono sempre lo stato e il pulsante **Pausa**. In basso ci sono cinque pagine:
+
+| Pagina | Cosa ci fai |
+|---|---|
+| **Fonti** | Vedi prima quelle che non rispondono, poi quelle attive in ordine di priorità, poi quelle spente. Tocca una fonte per accenderla, spegnerla, controllarla subito o cambiarne la frequenza. Dentro eBay trovi i singoli mercati. |
+| **Priorità** | Trascini le fonti dalla maniglia, oppure usi le frecce. "Torna all'ordine iniziale" annulla le tue modifiche. |
+| **Parole** | Aggiungi e togli le parole cercate e quelle escluse. Accanto a ogni parola vedi quanti annunci ha trovato. |
+| **Annunci** | Cerchi tra gli annunci già trovati, con i filtri qui sotto. |
+| **Altro** | Numeri di oggi, quota eBay, avvisi ed errori. Il proprietario può anche invitare e rimuovere persone. |
+
+**I filtri della pagina Annunci**
+
+- **Parola**: una delle tue parole, comprese quelle tolte che hanno ancora annunci nello storico.
+- **Fonte**: un sito, tutto eBay o un solo mercato eBay.
+- **Prezzo da, fino a**: in euro. Puoi riempire anche uno solo dei due campi.
+- I filtri si sommano e cercano in tutto lo storico, cioè negli ultimi 45 giorni, non solo tra gli ultimi arrivati. "Togli filtri" li azzera.
+- I prezzi in altre valute vengono convertiti con i cambi scritti in `EURO_RATES`, in `config.py`. Sono indicativi e non si aggiornano da soli.
+- Con un filtro sul prezzo non vedi gli annunci senza prezzo, per esempio quelli di Catawiki.
+
+I filtri servono a cercare: non cambiano le notifiche che ricevi.
+
+### Attivare la mini app
+
+Serve un indirizzo https pubblico. Lo dà gratis Tailscale Funnel, senza aprire porte sul router. In breve:
+
+1. Installa Tailscale e collega il computer al tuo account.
+2. Pubblica solo la porta della mini app: `sudo tailscale funnel --bg 8766`
+3. Scrivi l'indirizzo ottenuto nel `.env`, in `MINIAPP_URL`, e riavvia il bot.
+4. Con il bot acceso, controlla da un'altra finestra del Terminale: `.venv/bin/python check_miniapp.py`
+
+Il pulsante **Dashboard** lo mette il bot, solo nelle chat di chi è autorizzato: BotFather non serve. I passi completi, quelli per il Raspberry e i problemi comuni sono in `docs/mini-app.md`. Non pubblicare mai la porta 8765.
+
+### Sicurezza
+
+- **Computer**: la dashboard ascolta solo su 127.0.0.1, quindi dalla rete di casa e da internet non si raggiunge.
+- **Telefono**: l'indirizzo è pubblico, ma chi non è autorizzato vede una pagina senza dati. Telegram firma l'identità di chi apre la pagina, e il bot controlla firma, scadenza e lista delle persone.
+- La lista si ricontrolla a ogni richiesta: chi rimuovi è fuori subito. L'accesso scade comunque dopo 12 ore.
+- `/revoca_dashboard` scollega tutti. `sudo tailscale funnel reset` toglie la mini app da internet.
+- Il punto critico è `TELEGRAM_TOKEN`: chi lo ha può fingersi te. Non condividerlo.
+
+### Dashboard del computer da un altro dispositivo (facoltativo, spento)
+
+Con la mini app di solito non serve. Se metti in `DASHBOARD_PUBLIC_URL` un indirizzo https pubblico, la dashboard accetta anche connessioni dagli altri dispositivi. Con la mini app spenta, `/dashboard` ti manda un link personale: vale 10 minuti, si usa una volta sola, e il browser con cui lo apri resta collegato per 30 giorni. Chi apre l'indirizzo senza link vede solo "accesso richiesto".
 
 ## Comandi Telegram e inviti
 
-/menu apre il pannello a pulsanti, che funziona dovunque giri il bot (Mac o Raspberry). La prima schermata dice se il monitor è attivo e quali siti sono bloccati o in errore. Da lì:
+/menu apre il pannello a pulsanti, che funziona dovunque giri il bot (Mac o Raspberry). La prima schermata divide le fonti in tre gruppi: quelle che **non rispondono**, quelle **attive** e quelle **spente**. Verde vuol dire che la fonte risponde, giallo che risponde solo in parte o aspetta il primo controllo, rosso che non risponde, bianco che è spenta. Il numero è la priorità. Da lì:
 
-- **Siti** ed **eBay**: tocca una fonte per vederne lo stato e il prossimo controllo, controllarla subito, accenderla o spegnerla e cambiarne la frequenza. Per eBay puoi scegliere anche i singoli mercati.
-- **Parole** ed **Escluse**: aggiungi e togli.
-- **Frequenze**: tutte in una schermata.
-- **Ultimi annunci**, **Stato completo**, **Avvisi**: cosa ha trovato e cosa non va.
-- **Controlla tutto**, **Pausa**: valgono per tutte le fonti.
-- **Persone**: inviti e rimozioni, solo per il proprietario.
+- **Fonti**: tocca una fonte per vederne lo stato, controllarla subito, accenderla o spegnerla, cambiarne frequenza e priorità. Per eBay puoi scegliere anche i singoli mercati.
+- **Priorità**: tocca una fonte e spostala con Su, Giù, Per prima, Per ultima. "Ordine iniziale" torna a `SOURCE_PRIORITY` in `config.py`.
+- **Parole**: aggiungi e togli, anche le parole escluse.
+- **Ultimi annunci** e **Pausa**.
+- **Altro**: controllo immediato di tutto, frequenze, avvisi, stato completo, persone (solo per il proprietario).
+
+La priorità decide l'ordine negli elenchi e chi invia per primo quando più fonti hanno annunci pronti nello stesso momento. Non ritarda nessuno ad aspettare le altre fonti: ogni sito ha il suo ritmo, quindi un annuncio di una fonte in fondo arriva comunque appena trovato. Se una fonte ha già iniziato a inviare, finisce prima lei.
 
 Le scorciatoie:
 
@@ -86,8 +163,9 @@ Le scorciatoie:
 | /escludi, /includi | aggiunge o toglie parole da escludere |
 | /timer | vedi e cambia le frequenze; /timer 300 imposta insieme i gruppi eBay |
 | /mercati | gestisce tutte le fonti |
+| /priorita | sceglie quali fonti vengono prima |
 | /stato | stato del monitor e consumo della quota eBay |
-| /dashboard, /revoca_dashboard | indirizzo della dashboard web, scollega i browser |
+| /dashboard, /revoca_dashboard | apre la dashboard, scollega tutti |
 | /invita, /utenti | crea un link d'invito, vedi e rimuovi le persone collegate |
 | /pausa, /riprendi | ferma e riprende il monitoraggio |
 | /annulla | annulla l'inserimento in corso |
@@ -114,10 +192,10 @@ La data mostrata è nell'ora italiana. Dove il sito non dà una data vera (Markt
 
 ### Il limite di eBay
 
-eBay concede 5000 ricerche al giorno. Ogni giro fa una ricerca per mercato, e raggruppa fino a 5 parole in una sola ricerca. I 16 mercati sono divisi in due gruppi:
+eBay concede 5000 ricerche al giorno. Ogni giro fa una ricerca per mercato, e raggruppa fino a 5 parole in una sola ricerca. I mercati sono divisi in due gruppi:
 
 - **veloci** (Italia, Germania, Francia, Spagna, Austria, Belgio, Olanda, Svizzera, Regno Unito): 80% della quota, un giro ogni 3-4 minuti circa;
-- **lenti** (Irlanda, Polonia, USA, Canada, Australia, Hong Kong, Singapore): 20% della quota, un giro ogni 11 minuti circa.
+- **lenti** (Irlanda, Polonia, USA, Canada, Australia, Hong Kong, Singapore, resto del mondo): 20% della quota, un giro ogni 13 minuti circa.
 
 Se imposti un timer più corto di quanto la quota permette, il bot usa comunque il minimo sostenibile e te lo dice in /timer. Per andare più veloce puoi spegnere mercati che non ti servono, o chiedere più quota a eBay con l'Application Growth Check (gratuito).
 
@@ -143,69 +221,41 @@ Le impostazioni tecniche stanno in `config.py`. Le principali:
 | `EBAY_GROUPS`, `EBAY_ONLY_LOCAL_ITEMS`, `CROSS_MARKET_DEDUP` | gruppi e quota dei mercati eBay, solo oggetti del paese, un solo avviso per annuncio |
 | `SUBITO_*` | ritmo, dimensione pagine e pausa dopo un blocco di Subito |
 | `GROUP_INTERVALS` | ritmo delle altre fonti (Marktplaats, Kleinanzeigen, Gumtree...) |
-| `OLX_ENABLED`, `KLEINANZEIGEN_ENABLED`, `GUMTREE_UK_ENABLED`, `MARKTPLAATS_SITES` | quali fonti esistono |
+| `OLX_ENABLED`, `VINTED_ENABLED` e simili, `MARKTPLAATS_SITES`, `RSS_SITES` | quali fonti esistono |
 | `ON_LISTING_CHANGE` | cosa fare quando un annuncio cambia prezzo (oggi: solo ribassi) |
 | `MAX_PHOTOS`, `UPLOAD_PHOTOS_FOR_SOURCES` | quante foto mandare e per quali siti caricarle |
 | `MAX_CATCHUP_HOURS`, `NEW_KEYWORD_LOOKBACK_MINUTES` | quanto recuperare dopo uno stop e per una parola nuova |
 | `INTERVAL_JITTER`, `REQUEST_STAGGER_SECONDS` | variazione del ritmo, vedi sopra |
+| `SOURCE_PRIORITY` | ordine iniziale delle fonti |
+| `FORUM_*` | lettura dei forum: testo dei post, risposte nuove, pagine per giro |
+| `SEEN_RETENTION_DAYS`, `EURO_RATES` | giorni di storico, cambi per il filtro sul prezzo |
 | `DISPLAY_TIMEZONE` | fuso orario delle date nelle notifiche |
 
 ## Stato delle fonti
 
-Aggiornato al 7 dicembre 2026.
+Aggiornato al 15 dicembre 2026. Prove, limiti e robots.txt di ogni sito sono in `docs/Tabella-Fonti.md`.
 
-### Implementate e funzionanti
+### Funzionanti
 
 | Fonte | Come | Ritmo | Limiti |
 |---|---|---|---|
-| eBay (16 mercati) | API ufficiale Browse, con chiavi OAuth | veloci ~3-4 min, lenti ~11 min | quota di 5000 richieste al giorno |
-| Subito.it | JSON pubblico usato dal sito, più un controllo "ci sono novità?" di pochi byte | 60 s | protezione DataDome presente: oggi passa, domani potrebbe bloccare; il robots.txt vieta quel percorso |
-| Marktplaats.nl | JSON pubblico usato dal sito | 2 min | niente ora di pubblicazione: la notifica non ha data, e gli annunci usciti a bot spento non arrivano |
-| 2dehands.be | stesso sistema di Marktplaats | 2 min | gli stessi di Marktplaats |
-| Kleinanzeigen.de | pagina HTML dei risultati | 5 min | protezione Akamai presente; per gli annunci vecchi c'è solo il giorno; l'HTML può cambiare |
-| Gumtree UK | pagina HTML dei risultati (dati letti da un elenco interno alla pagina) | 5 min | solo età approssimata ("15 mins"); i venditori ripubblicano spesso e riempiono i risultati |
+| eBay (16 mercati più resto del mondo) | API ufficiale Browse | veloci ~4 min, lenti ~13 min | quota di 5000 richieste al giorno; "resto del mondo" vede solo chi vende su ebay.com |
+| Subito.it | JSON del sito | 60 s | protezione DataDome: oggi passa, domani potrebbe bloccare; il robots.txt vieta quel percorso |
+| Marktplaats.nl, 2dehands.be | JSON del sito | 2 min | niente data, e gli annunci usciti a bot spento non arrivano |
+| Sbazar.cz | JSON del sito | 2 min | notifiche senza foto; il robots.txt vieta tutto il sito |
+| Bazoš.cz | feed RSS | 3 min | il robots.txt vieta le ricerche |
+| Kleinanzeigen.de | pagina HTML | 5 min | protezione Akamai; per gli annunci vecchi c'è solo il giorno |
+| Gumtree UK | pagina HTML | 5 min | solo età approssimata; molti annunci ripubblicati |
+| Willhaben.at, Ricardo.ch | pagina HTML | 5 min | il robots.txt vieta le ricerche |
+| Aukro.cz | pagina HTML | 10 min | con parole generiche l'ordine per data si perde |
+| Catawiki | JSON del sito | 15 min | aste senza prezzo nella ricerca |
+| Vinted.it | pagina HTML | 15 min | niente data; è la fonte più a rischio di blocco |
+| FerrariChat | RSS e pagine delle discussioni | 10 min | niente foto; Cloudflare può tornare a bloccare |
+| Ferrarista.club | RSS e pagine delle discussioni | 15 min | alcune discussioni sono riservate ai soci |
 
-Solo eBay ha un'API ufficiale con regole scritte. Gli altri siti usano JSON o HTML pensati per le loro pagine, che possono cambiare senza preavviso. Per questo c'è il controllo dei guasti silenziosi.
+Solo eBay ha un'API ufficiale con regole scritte. Gli altri siti possono cambiare senza preavviso: per questo c'è il controllo dei guasti silenziosi.
 
 ### Provate e non riuscite
 
-- **OLX.pl**: risponde 403 alle richieste del monitor. Spenta (`OLX_ENABLED = False`), il codice resta.
-- **Gumtree Australia**: risponde con una "Browser Challenge" anti-bot.
-- **Wallapop**: l'API c'è, ma un firewall (CloudFront) rifiuta tutto ciò che non è la loro web app. Per passare bisognerebbe fingersi l'app. Alternativa: gli avvisi delle ricerche salvate nell'app Wallapop.
+- **OLX.pl, Wallapop, Leboncoin, Milanuncios, Gumtree Australia**: rifiutano i programmi o chiedono una verifica anti-bot, che non aggiriamo. Alternativa: le ricerche salvate con avvisi via email, dove il sito le offre.
 - **Facebook Marketplace**: escluso dall'inizio, perché serve il login.
-
-### Non provate, probabilmente fattibili
-
-Stima, da confermare con una prova come per le altre:
-
-- **Bazoš.cz**: sito semplice in HTML.
-- **Willhaben.at**: le pagine contengono già i dati in JSON.
-- **Sbazar.cz** e **Aukro.cz**: siti con API JSON usate dalla pagina.
-- **Ricardo.ch** e **Catawiki**: probabile JSON, protezioni da verificare. Catawiki è fatta di aste a tempo, quindi un controllo al minuto serve meno.
-
-### Non provate, probabilmente non fattibili
-
-Stima basata sulle protezioni note di questi siti:
-
-- **Vinted**: anti-bot aggressivo, e l'API vuole una sessione del browser.
-- **Leboncoin.fr**: DataDome in modalità severa, blocca anche le richieste semplici.
-- **Milanuncios**: stesso gruppo di Wallapop, con protezioni simili.
-
-Se un sito blocca, il monitor si ferma e lo documentiamo qui.
-
-## Prove, test e log
-
-- **Prova di una fonte dal vivo**, senza bot e senza Telegram: `python check_fonti.py "ferrari f40"` (tutte le fonti nuove) oppure `python check_fonti.py "ferrari f40" gumtree` (una sola). Per Subito ed eBay ci sono `check_subito.py` e `check_ebay.py`.
-- **Test automatici**: `pip install -r requirements-dev.txt`, poi `python -m pytest -q`.
-- **Log**: oltre che nel Terminale, finiscono in `logs/monitor.log` (al massimo 5 file da 2 MB).
-
-## Documenti di progetto
-
-In `docs/`:
-
-- `fase-1-analisi.md`: analisi del codice di partenza;
-- `fase-2-requisiti.md`: requisiti e decisioni;
-- `fase-3-architettura.md`: architettura;
-- `fase-4-fonti.md`: analisi delle fonti;
-- `fase-5-stack.md`: librerie e strumenti;
-- `protezioni-anti-bot.md`: come i siti riconoscono i bot, spiegato semplice.

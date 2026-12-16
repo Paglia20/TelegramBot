@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 HTML_PATH = config.BASE_DIR / "web" / "dashboard.html"
 QUOTA_REFRESH_SECONDS = 300
 MAX_BODY_BYTES = 16_384
-EVENT_LOGGERS = ("monitor", "sources", "notifier", "main", "dashboard", "telegram_ui")
+EVENT_LOGGERS = ("monitor", "sources", "notifier", "main", "dashboard", "miniapp", "telegram_ui")
 COOKIE_NAME = "monitor_session"
 LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOCAL_HOSTNAMES = {"127.0.0.1", "localhost"}
@@ -91,6 +91,37 @@ class _EmbeddedServer(uvicorn.Server):
         yield
 
 
+async def serve_app(app, host: str, port: int, **options):
+    """Avvia un server web dentro il bot. Restituisce (server, task) da passare a stop_app."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError:
+        sock.close()
+        raise
+    sock.set_inheritable(True)
+    server = _EmbeddedServer(uvicorn.Config(
+        app, log_config=None, log_level="warning", access_log=False, lifespan="off",
+        proxy_headers=False, server_header=False, date_header=False, **options,
+    ))
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    for _ in range(100):
+        if server.started or task.done():
+            break
+        await asyncio.sleep(0.05)
+    if not server.started:
+        raise OSError("il server web non si è avviato")
+    return server, task
+
+
+async def stop_app(server, task):
+    server.should_exit = True
+    with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+
+
 class _Guard(BaseHTTPMiddleware):
     def __init__(self, app, dashboard: "Dashboard"):
         super().__init__(app)
@@ -135,8 +166,7 @@ class Dashboard:
         self._quota_at = 0.0
         self._quota_local_used = 0
         self._quota_lock = asyncio.Lock()
-        self._server = None
-        self._task = None
+        self._running = None
         self.app = self._build_app()
 
     @property
@@ -177,34 +207,12 @@ class Dashboard:
         return Starlette(routes=routes, middleware=middleware, exception_handlers=handlers)
 
     async def start(self):
-        family = socket.AF_INET6 if ":" in config.DASHBOARD_HOST else socket.AF_INET
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.bind((config.DASHBOARD_HOST, config.DASHBOARD_PORT))
-        except OSError:
-            sock.close()
-            raise
-        sock.set_inheritable(True)
-        server_config = uvicorn.Config(
-            self.app, log_config=None, log_level="warning", access_log=False, lifespan="off",
-            proxy_headers=False, server_header=False, date_header=False,
-        )
-        self._server = _EmbeddedServer(server_config)
-        self._task = asyncio.create_task(self._server.serve(sockets=[sock]))
-        for _ in range(100):
-            if self._server.started or self._task.done():
-                break
-            await asyncio.sleep(0.05)
-        if not self._server.started:
-            raise OSError("il server della dashboard non si è avviato")
+        self._running = await serve_app(self.app, config.DASHBOARD_HOST, config.DASHBOARD_PORT)
         log.info("Dashboard su %s", self.url)
 
     async def stop(self):
-        if self._server and self._task:
-            self._server.should_exit = True
-            with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(self._task, timeout=5)
+        if self._running:
+            await stop_app(*self._running)
 
     def is_local(self, request: Request) -> bool:
         client = request.client.host if request.client else ""

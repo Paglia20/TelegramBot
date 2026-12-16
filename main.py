@@ -10,6 +10,7 @@ from telegram.ext import AIORateLimiter, Application, ApplicationBuilder
 import config
 import telegram_ui
 from dashboard import Dashboard, EventLog
+from miniapp import MiniApp, public_host
 from monitor import Monitor
 from notifier import Notifier
 from sources.registry import build_sources
@@ -63,8 +64,8 @@ async def on_startup(app: Application):
     app.bot_data["events"] = EVENTS
     await app.bot.set_my_commands(telegram_ui.COMMANDS)
     dashboard_line = ""
+    dashboard = Dashboard(store, monitor, EVENTS, app.bot_data.get("ebay_auth"))
     if config.DASHBOARD_ENABLED:
-        dashboard = Dashboard(store, monitor, EVENTS, app.bot_data.get("ebay_auth"))
         try:
             await dashboard.start()
             app.bot_data["dashboard"] = dashboard
@@ -72,10 +73,30 @@ async def on_startup(app: Application):
                               else f"\nDashboard web, solo dal computer del bot: {dashboard.url}")
         except OSError as exc:
             log.error("Dashboard non avviata (porta %s occupata?): %s", config.DASHBOARD_PORT, exc)
+    await start_miniapp(app, dashboard)
     if config.TELEGRAM_CHAT_ID:
         app.bot_data["monitor_task"] = asyncio.create_task(monitor.run_forever())
         mode = " in modalità SANDBOX (annunci finti di prova)" if config.EBAY_SANDBOX else ""
         await notifier.alert(f"monitor avviato{mode}. Scrivi /menu per il pannello di controllo.{dashboard_line}")
+
+
+async def start_miniapp(app: Application, dashboard: Dashboard):
+    """Mini app per il telefono. Se è spenta o non parte, il resto del bot funziona come sempre."""
+    if config.MINIAPP_URL and not public_host(config.MINIAPP_URL):
+        log.error("MINIAPP_URL non valido: deve essere come https://annunci.nome-rete.ts.net, senza altro dopo")
+    elif config.MINIAPP_URL and config.MINIAPP_PORT == config.DASHBOARD_PORT:
+        log.error("MINIAPP_PORT e DASHBOARD_PORT devono essere diverse: mini app non avviata")
+    elif config.MINIAPP_URL:
+        miniapp = MiniApp(dashboard, app.bot)
+        try:
+            await miniapp.start()
+            app.bot_data["miniapp"] = miniapp
+        except OSError as exc:
+            log.error("Mini app non avviata (porta %s occupata?): %s", config.MINIAPP_PORT, exc)
+    url = config.MINIAPP_URL if "miniapp" in app.bot_data else ""
+    if config.TELEGRAM_CHAT_ID:
+        for chat_id in telegram_ui.recipients(app.bot_data["store"]):
+            await telegram_ui.set_app_button(app.bot, chat_id, url)
 
 
 async def on_stop(app: Application):
@@ -89,9 +110,9 @@ async def on_stop(app: Application):
             log.warning("Il monitor non si è fermato in %d s, lo interrompo", STOP_TIMEOUT_SECONDS)
         except asyncio.CancelledError:
             pass
-    dashboard = app.bot_data.get("dashboard")
-    if dashboard:
-        await dashboard.stop()
+    for server in (app.bot_data.get("dashboard"), app.bot_data.get("miniapp")):
+        if server:
+            await server.stop()
 
 
 async def on_shutdown(app: Application):

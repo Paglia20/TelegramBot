@@ -331,7 +331,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             r = await client.get(f"http://127.0.0.1:{self.port}/api/status")
         self.assertEqual(r.status_code, 200)
         await d.stop()
-        self.assertTrue(d._task.done())
+        self.assertTrue(d._running[1].done())
 
     async def test_busy_port_raises_oserror(self):
         with socket.socket() as busy:

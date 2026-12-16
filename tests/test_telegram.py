@@ -2,9 +2,10 @@ import asyncio
 import importlib.util
 import time
 import unittest
+from types import SimpleNamespace
 
 import config
-from monitor import Monitor
+from monitor import Monitor, SourceHealth
 from tests.helpers import FakeNotifier, FakeSource, make_listing, patch_config, temp_storage
 
 HAS_PTB = importlib.util.find_spec("telegram") is not None
@@ -13,6 +14,7 @@ CHAT_ID = 42
 if HAS_PTB:
     from telegram.error import BadRequest, Forbidden, NetworkError
 
+    import telegram_panel as panel
     import telegram_ui as ui
     from notifier import Notifier, format_listing
 
@@ -82,6 +84,9 @@ class FakeTelegramBot:
 
     async def send_message(self, chat_id, text, **kwargs):
         self.messages.append((chat_id, text))
+
+    async def set_chat_menu_button(self, chat_id=None, menu_button=None):
+        self.menu_buttons = {**getattr(self, "menu_buttons", {}), chat_id: menu_button}
 
 
 class FakeContext:
@@ -301,14 +306,57 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         self.use_groups()
         self.monitor.health["EBAY_IT"].blocked_status = 403
         self.monitor.quota_pause_until["EBAY_IT"] = time.time() + 600
-        self.assertIn("Subito.it: <b>BLOCCATO dal sito (403)</b>", (await self.press("m")).edits[-1][0])
-        self.assertEqual(self.buttons(await self.press("gs"))["g:subito"], "Subito.it: BLOCCATO")
+        text = (await self.press("m")).edits[-1][0]
+        down, active = text.split("<b>ATTIVE")
+        self.assertIn("Subito.it: <b>BLOCCATA dal sito (403)</b>", down)
+        self.assertIn("eBay", active)
+        self.assertNotIn("Subito.it", active)
+        self.assertEqual(self.buttons(await self.press("so"))["g:subito"], f"{panel.RED} Subito.it")
+
+    async def test_source_colours(self):
+        self.use_groups()
+        for h in self.monitor.health.values():
+            h.last_ok = time.time()
+        self.assertEqual(self.buttons(await self.press("so"))["ge"], f"{panel.GREEN} eBay")
+        self.monitor.health["EBAY_DE"].failures = 3
+        self.assertEqual(self.buttons(await self.press("so"))["ge"], f"{panel.YELLOW} eBay")
+        self.assertIn("eBay: rispondono ", (await self.press("m")).edits[-1][0])
+        await self.press("off:subito")
+        self.assertIn("SPENTE (1)", (await self.press("m")).edits[-1][0])
+
+    async def test_priority_is_changed_with_buttons(self):
+        self.use_groups()
+        self.assertEqual(self.monitor.units(), ["ebay", "subito"])
+        query = await self.press("pm:subito")
+        self.assertIn("Priorità 2 di 2", query.edits[-1][0])
+        self.assertNotIn("pv:down:subito", self.buttons(query))
+        query = await self.press("pv:up:subito")
+        self.assertEqual(self.monitor.units(), ["subito", "ebay"])
+        self.assertEqual(query.notice, "Subito.it: priorità 1.")
+        self.assertEqual(self.monitor.groups()[0], "subito")
+        await self.press("pz")
+        self.assertEqual(self.monitor.units(), ["subito", "ebay"])
+        await self.press("pz:1")
+        self.assertEqual(self.monitor.units(), ["ebay", "subito"])
+
+    async def test_screens_stay_small(self):
+        for i in range(20):
+            self.store.add_keyword(f"parola {i}")
+            src = FakeSource("EBAY_IT")
+            src.id = src.group = f"sito{i}"
+            src.quota_group = None
+            self.monitor.sources[src.id] = src
+            self.monitor.health[src.id] = SourceHealth()
+        for data in ("m", "x", "so", "so:1", "so:99", "pr", "pr:2", "t", "k", "k:3"):
+            query = await self.press(data)
+            self.assertLessEqual(len(self.buttons(query)), 10, data)
+            self.assertLess(len(query.edits[-1][0]), 4096)
 
     async def test_every_button_leads_somewhere(self):
         self.use_groups()
         self.store.add_exclude("cover")
         self.store.insert_seen(make_listing("1", "RTX <4090>"), "fp", "rtx 4090")
-        actions = {"p", "run", "ka", "ea", "ui", "kd", "ed", "mt", "fs", "fc", "on", "off", "ud"}
+        actions = {"p", "run", "ka", "ea", "ui", "kd", "ed", "mt", "fs", "fc", "on", "off", "ud", "pv"}
         seen, todo = set(), ["m"]
         while todo:
             data = todo.pop()
@@ -320,7 +368,7 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
             self.assertLess(len(query.edits[-1][0]), 4096)
             self.assertIsNone(query.notice, data)
             todo += [d for d in self.buttons(query) if d.split(":")[0] not in actions]
-        for expected in ("gs", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow"):
+        for expected in ("so", "x", "pr", "pm:subito", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow"):
             self.assertIn(expected, seen)
 
     async def test_old_buttons_open_the_new_panel(self):
@@ -375,10 +423,25 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].url, "https://m.example.com/login?t=abc")
         self.assertNotIn("login?t", text)
 
+    async def test_miniapp_button_when_it_is_on(self):
+        await ui.cmd_menu(FakeUpdate(self.chat), self.ctx())
+        self.assertIsNone(self.chat.sent[-1][1]["reply_markup"].inline_keyboard[0][0].web_app)
+        self.app.bot_data["miniapp"] = SimpleNamespace(url="https://annunci.rete.ts.net")
+        for command in (ui.cmd_menu, ui.cmd_dashboard):
+            await command(FakeUpdate(self.chat), self.ctx())
+            button = self.chat.sent[-1][1]["reply_markup"].inline_keyboard[0][0]
+            self.assertEqual(button.web_app.url, "https://annunci.rete.ts.net")
+        code = await self.invite_code()
+        bot = FakeTelegramBot()
+        await ui.cmd_start(FakeUpdate(FakeChat(chat_id=99)), self.ctx_with_bot(bot, [code]))
+        self.assertEqual(bot.menu_buttons[99].web_app.url, "https://annunci.rete.ts.net")
+        await ui.on_button(FakeUpdate(self.chat, data="ud:99"), self.ctx_with_bot(bot))
+        self.assertEqual(bot.menu_buttons[99].type, "default")
+
     async def test_register_handlers(self):
         app = FakeApp({"store": self.store})
         ui.register(app)
-        self.assertEqual(len(app.handlers), 19)
+        self.assertEqual(len(app.handlers), 20)
         self.assertEqual(app.error_handlers, [ui.on_error])
 
     async def test_friend_who_blocked_the_bot_is_added_and_owner_is_told(self):

@@ -140,6 +140,16 @@ GROUP_INTERVALS = {
     "ferrarista": 900,
 }
 
+# Priorità iniziale delle fonti: ordine nel pannello e ordine di invio quando più annunci aspettano insieme.
+# Si cambia dal bot (/priorita). "ebay" vale per tutti i mercati eBay insieme.
+SOURCE_PRIORITY = [
+    "ebay", "subito", "kleinanzeigen", "ricardo", "catawiki", "vinted", "wallapop", "willhaben", "leboncoin",
+    "marktplaats", "2dehands", "bazos", "aukro", "sbazar", "olx", "milanuncios", "gumtree_uk",
+    "ferrarista", "ferrarichat",
+]
+# Siti chiesti ma che rifiutano il monitor (vedi docs/Tabella-Fonti.md): il pannello li nomina e basta.
+UNAVAILABLE_SOURCES = ["Wallapop", "Leboncoin", "OLX", "Milanuncios"]
+
 LOG_FILE = BASE_DIR / "logs" / "monitor.log"
 LOG_FILE_MAX_BYTES = 2_000_000
 LOG_FILE_BACKUPS = 5
@@ -178,6 +188,12 @@ CROSS_MARKET_DEDUP = True
 CROSS_MARKET_WINDOW_DAYS = 14
 ON_LISTING_CHANGE = "price_drop"
 SEEN_RETENTION_DAYS = 45
+# Quanto vale 1 euro nelle altre valute: cambi BCE del 15/12/2026. Indicativi, servono solo al filtro per prezzo.
+EURO_RATES = {
+    "EUR": 1, "USD": 1.0733, "GBP": 0.83685, "CHF": 0.9321, "AUD": 1.6661, "CAD": 1.5490, "CZK": 24.494,
+    "PLN": 4.4655, "SEK": 11.3465, "DKK": 7.4758, "HUF": 368.45, "HKD": 8.4080, "SGD": 1.3963, "MYR": 4.4864,
+    "PHP": 68.759,
+}
 
 MAX_PHOTOS = 4
 MAX_NOTIFICATIONS_PER_CYCLE = None
@@ -190,6 +206,13 @@ DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT") or os.getenv("PORT") or 8765)
 DASHBOARD_EXTRA_HOSTS: list = []
 DASHBOARD_LINK_MINUTES = 10
 INVITE_HOURS = 24
+
+# Mini app Telegram (dashboard dal telefono, vedi docs/mini-app.md). Spenta finché MINIAPP_URL è vuoto.
+# Ascolta solo su 127.0.0.1: da internet ci si arriva soltanto con Tailscale Funnel.
+MINIAPP_URL = os.getenv("MINIAPP_URL", "").strip().rstrip("/")
+MINIAPP_PORT = int(os.getenv("MINIAPP_PORT") or 8766)
+MINIAPP_LOGIN_MINUTES = 15  # quanto vale la firma di Telegram dopo l'apertura
+MINIAPP_SESSION_HOURS = 12  # poi la mini app va riaperta
 DASHBOARD_SESSION_DAYS = 30
 
 NOTIFY_OLD_LISTINGS = False

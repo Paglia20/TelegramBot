@@ -528,3 +528,76 @@ class JitterTest(unittest.TestCase):
         self.assertTrue(all(51 <= x <= 69 for x in fixed))
         self.assertTrue(min(fixed) < 57 and max(fixed) > 63)
         self.assertTrue(all(200 <= x <= 230 for x in ebay))
+
+
+class PriorityTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.patcher = patch_config()
+        self.patcher.start()
+        self.store = temp_storage()
+        self.notifier = FakeNotifier()
+        add_old_keyword(self.store, "rtx 4090")
+        self.sources = {}
+        for gid in ("vinted", "subito", "kleinanzeigen"):
+            src = FakeSource("EBAY_IT", [make_listing(gid, source=gid, seller=gid)])
+            src.id = src.group = gid
+            src.quota_group = None
+            self.sources[gid] = src
+        self.monitor = Monitor(self.store, self.notifier, self.sources)
+
+    async def asyncTearDown(self):
+        self.patcher.stop()
+
+    def sent(self):
+        return [item.source for item, _, _ in self.notifier.sent]
+
+    async def test_default_order_is_giovannis_list(self):
+        self.assertEqual(self.monitor.units(), ["subito", "kleinanzeigen", "vinted"])
+        self.assertEqual(self.monitor.groups(), ["subito", "kleinanzeigen", "vinted"])
+
+    async def test_waiting_groups_send_in_priority_order(self):
+        self.monitor.move_unit("vinted", "top")
+        await self.monitor._turn.acquire(None)  # qualcuno sta già inviando
+        tasks = []
+        for gid in ("kleinanzeigen", "subito", "vinted"):
+            tasks.append(asyncio.create_task(self.monitor.run_cycle(gid)))
+            await asyncio.sleep(0.01)
+        self.assertEqual(self.sent(), [])
+        self.monitor._turn.release()
+        await asyncio.gather(*tasks)
+        self.assertEqual(self.sent(), ["vinted", "subito", "kleinanzeigen"])
+
+    async def test_cancelled_wait_does_not_block_the_others(self):
+        turn = self.monitor._turn
+        await turn.acquire(None)
+        first = asyncio.create_task(turn.acquire("subito"))
+        second = asyncio.create_task(turn.acquire("vinted"))
+        await asyncio.sleep(0)
+        turn.release()  # il turno passa a subito, che però viene annullato prima di usarlo
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        await asyncio.wait_for(second, 1)
+        turn.release()
+        await asyncio.wait_for(turn.acquire("subito"), 1)
+
+    async def test_retries_follow_priority(self):
+        for gid in ("vinted", "kleinanzeigen", "subito"):
+            self.store.outbox_add("new", make_listing(gid, source=gid), "rtx 4090")
+        self.store.db.execute("UPDATE outbox SET next_try=0")
+        for src in self.sources.values():
+            src.listings = []
+        await self.monitor.run_cycle("vinted")
+        self.assertEqual(self.sent(), ["subito", "kleinanzeigen", "vinted"])
+
+    async def test_moves_skip_sources_that_are_off(self):
+        self.store.toggle_market("kleinanzeigen")
+        self.assertTrue(self.monitor.move_unit("vinted", "up"))
+        self.assertEqual(self.monitor.enabled_units(), ["vinted", "subito"])
+        self.assertFalse(self.monitor.move_unit("vinted", "up"))
+        self.assertFalse(self.monitor.move_unit("kleinanzeigen", "up"))
+        self.assertTrue(self.monitor.move_unit("vinted", "bottom"))
+        self.assertEqual(self.monitor.enabled_units(), ["subito", "vinted"])
+
+    async def test_new_source_enters_near_its_default_place(self):
+        self.store.source_order = ["vinted", "subito"]
+        self.assertEqual(self.monitor.units(), ["vinted", "subito", "kleinanzeigen"])

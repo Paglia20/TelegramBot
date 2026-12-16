@@ -3,7 +3,8 @@ import logging
 import secrets
 import time
 
-from telegram import BotCommand, InlineKeyboardMarkup, Update
+from telegram import (BotCommand, InlineKeyboardMarkup, MenuButtonDefault, MenuButtonWebApp, Update,
+                      WebAppInfo)
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
@@ -11,9 +12,10 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 import config
 from matching import split_terms
 from monitor import group_name, source_group
-from telegram_panel import (BTN, _fmt_seconds, _monitor, _store, is_ebay, next_text, view_ebay, view_events,
-                            view_excludes, view_frequency, view_group, view_keywords, view_main, view_members,
-                            view_recent, view_sites, view_sources, view_status, view_timer, view_users)
+from telegram_panel import (BTN, _fmt_seconds, _monitor, _store, is_ebay, next_text, unit_name, view_ebay,
+                            view_events, view_excludes, view_frequency, view_group, view_keywords, view_main,
+                            view_members, view_more, view_move, view_priority, view_priority_reset, view_recent, view_sources,
+                            view_status, view_timer, view_users)
 
 log = logging.getLogger(__name__)
 
@@ -25,9 +27,10 @@ COMMANDS = [
     BotCommand("includi", "Togli una parola dalle esclusioni"),
     BotCommand("timer", "Vedi e cambia le frequenze di controllo"),
     BotCommand("mercati", "Gestisci tutte le fonti"),
+    BotCommand("priorita", "Scegli quali fonti vengono prima"),
     BotCommand("stato", "Stato di tutte le fonti e quota eBay"),
-    BotCommand("dashboard", "Indirizzo della dashboard web, per il computer"),
-    BotCommand("revoca_dashboard", "Scollega tutti i browser dalla dashboard"),
+    BotCommand("dashboard", "Apri la dashboard"),
+    BotCommand("revoca_dashboard", "Scollega tutti dalla dashboard"),
     BotCommand("invita", "Crea un link d'invito per un amico"),
     BotCommand("utenti", "Vedi e rimuovi le persone collegate"),
     BotCommand("pausa", "Metti in pausa il monitoraggio"),
@@ -50,6 +53,39 @@ def recipients(store) -> list:
 
 def _invite_hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
+
+
+def create_invite_link(store, bot_username: str, owner_id: int) -> str:
+    code = secrets.token_urlsafe(24)
+    store.create_invite(_invite_hash(code), time.time() + config.INVITE_HOURS * 3600, owner_id)
+    return f"https://t.me/{bot_username}?start=inv_{code}"
+
+
+async def set_app_button(bot, chat_id: int, url: str):
+    """Pulsante "Dashboard" accanto al campo di testo, solo nelle chat autorizzate. url vuoto = lo toglie."""
+    button = MenuButtonWebApp("Dashboard", WebAppInfo(url)) if url else MenuButtonDefault()
+    try:
+        await bot.set_chat_menu_button(chat_id=chat_id, menu_button=button)
+    except TelegramError as exc:
+        log.warning("Pulsante della mini app non aggiornato per la chat %s: %s", chat_id, exc)
+
+
+async def remove_person(bot, store, chat_id: int):
+    """Toglie l'accesso a un invitato e lo avvisa. Restituisce il nome, None se non c'era."""
+    name = store.remove_user(chat_id)
+    if name is not None:
+        await set_app_button(bot, chat_id, "")
+        try:
+            await bot.send_message(chat_id, "Il tuo accesso al monitor annunci è stato revocato.")
+        except TelegramError:
+            pass
+    return name
+
+
+def app_url(ctx) -> str:
+    """Indirizzo della mini app, vuoto se è spenta."""
+    miniapp = ctx.application.bot_data.get("miniapp")
+    return miniapp.url if miniapp else ""
 
 
 class AuthorizedChat(filters.MessageFilter):
@@ -160,6 +196,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "esclusioni, mercati e timer. Scrivi /menu quando vuoi."
         )
         await cmd_menu(update, ctx)
+        if app_url(ctx):
+            await set_app_button(ctx.bot, chat.id, app_url(ctx))
     except Forbidden:
         log.warning("%s si è collegato ma ha bloccato il bot", name)
         notice += (" Però Telegram dice che ha bloccato il bot, quindi per ora non riceve messaggi: "
@@ -171,10 +209,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_invita(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    code = secrets.token_urlsafe(24)
-    expires = time.time() + config.INVITE_HOURS * 3600
-    _store(ctx).create_invite(_invite_hash(code), expires, update.effective_chat.id)
-    link = f"https://t.me/{ctx.bot.username}?start=inv_{code}"
+    link = create_invite_link(_store(ctx), ctx.bot.username, update.effective_chat.id)
     await update.effective_chat.send_message(
         f"Link d'invito, valido {config.INVITE_HOURS} ore e per una sola persona. "
         f"Mandalo al tuo amico: lo apre, preme Avvia ed è collegato.\n\n{link}",
@@ -232,6 +267,10 @@ async def cmd_mercati(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await _show(update, ctx, view_sources, edit=False)
 
 
+async def cmd_priorita(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await _show(update, ctx, view_priority, edit=False)
+
+
 async def cmd_stato(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await _show(update, ctx, view_status, edit=False)
 
@@ -239,6 +278,14 @@ async def cmd_stato(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def send_dashboard_link(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     dashboard = ctx.application.bot_data.get("dashboard")
     chat = update.effective_chat
+    if app_url(ctx) and chat.type == "private":
+        await chat.send_message(
+            "Dal telefono apri la dashboard con questo pulsante, o con il pulsante Dashboard accanto al campo di testo."
+            + (f"\n\nDal computer dove gira il bot: {dashboard.url}" if dashboard else ""),
+            reply_markup=InlineKeyboardMarkup([[BTN("Apri dashboard", web_app=WebAppInfo(app_url(ctx)))]]),
+            disable_web_page_preview=True,
+        )
+        return
     if dashboard is None:
         await chat.send_message("La dashboard non è attiva.")
         return
@@ -264,6 +311,8 @@ async def cmd_dashboard(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cmd_revoca(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     dashboard = ctx.application.bot_data.get("dashboard")
     n = dashboard.revoke_sessions() if dashboard else 0
+    miniapp = ctx.application.bot_data.get("miniapp")
+    n += miniapp.sessions.clear() if miniapp else 0
     await update.effective_chat.send_message(f"Accessi alla dashboard revocati ({n} dispositivi scollegati).")
 
 
@@ -301,9 +350,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 SCREENS = {
-    "m": view_main, "gs": view_sites, "ge": view_ebay, "mk": view_sources, "t": view_timer, "s": view_status,
-    "k": view_keywords, "e": view_excludes, "r": view_recent, "ev": view_events,
+    "m": view_main, "x": view_more, "so": view_sources, "ge": view_ebay, "pr": view_priority,
+    "pz": view_priority_reset, "t": view_timer, "s": view_status, "k": view_keywords, "e": view_excludes,
+    "r": view_recent, "ev": view_events,
+    "gs": view_sources, "mk": view_sources,  # pulsanti dei messaggi vecchi
 }
+PAGED_SCREENS = {"so", "pr", "t", "k", "e"}  # accettano il numero di pagina: "so:1"
 GROUP_SCREENS = {"g": view_group, "mk": view_members, "f": view_frequency}
 
 
@@ -315,20 +367,19 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.user_data.pop("awaiting", None)
     data = query.data or ""
     action, _, value = data.partition(":")
-    notice, view = _press(ctx, action, value, is_owner(update.effective_chat.id))
+    owner = is_owner(update.effective_chat.id)
+    notice, view = _press(ctx, action, value, owner)
+    if action == "ud" and owner and value.lstrip("-").isdigit():
+        name = await remove_person(ctx.bot, _store(ctx), int(value))
+        notice = f"{name}: accesso tolto." if name else ""
     await query.answer(notice, show_alert=len(notice) > 60) if notice else await query.answer()
 
     if action in ("ka", "ea", "fc"):
         await update.effective_chat.send_message(_ask(ctx, action, value))
-    elif action == "ui" and is_owner(update.effective_chat.id):
+    elif action == "ui" and owner:
         await cmd_invita(update, ctx)
     elif view is not None:
         await _show(update, ctx, view, edit=True)
-    if action == "ud" and notice:
-        try:
-            await ctx.bot.send_message(int(value), "Il tuo accesso al monitor annunci è stato revocato.")
-        except TelegramError:
-            pass
 
 
 def _ask(ctx, action: str, value: str) -> str:
@@ -349,6 +400,20 @@ def _press(ctx, action: str, value: str, owner: bool):
     store, monitor = _store(ctx), _monitor(ctx)
     if not value and action in SCREENS:
         return "", SCREENS[action]
+    if action in PAGED_SCREENS and value.isdigit():
+        return "", lambda c: SCREENS[action](c, int(value))
+    if action == "pm" and value in monitor.units():
+        return "", lambda c: view_move(c, value)
+    if action == "pv":
+        how, _, unit = value.partition(":")
+        if unit in monitor.units():
+            monitor.move_unit(unit, how)
+            active = monitor.enabled_units()
+            notice = f"{unit_name(unit)}: priorità {active.index(unit) + 1}." if unit in active else ""
+            return notice, lambda c: view_move(c, unit)
+    if action == "pz" and value == "1":
+        monitor.reset_priority()
+        return "Ordine iniziale ripristinato.", view_priority
     if action == "p":
         store.paused = not store.paused
         if not store.paused:
@@ -359,8 +424,7 @@ def _press(ctx, action: str, value: str, owner: bool):
     if action == "u":
         return ("", view_users) if owner else ("Solo il proprietario del bot può gestire le persone.", None)
     if action == "ud":
-        name = store.remove_user(int(value)) if owner and value.lstrip("-").isdigit() else None
-        return (f"{name}: accesso tolto." if name else ""), (view_users if owner else None)
+        return "", view_users if owner else None  # la rimozione la fa on_button
     if action == "kd" and value.isdigit():
         store.remove_keyword(int(value))
         return "", view_keywords
@@ -422,7 +486,7 @@ def register(app: Application):
     handlers = {
         "menu": cmd_menu, "aggiungi": cmd_aggiungi, "rimuovi": cmd_rimuovi,
         "escludi": cmd_escludi, "includi": cmd_includi, "timer": cmd_timer, "mercati": cmd_mercati,
-        "stato": cmd_stato, "dashboard": cmd_dashboard, "pausa": cmd_pausa, "riprendi": cmd_riprendi,
+        "stato": cmd_stato, "priorita": cmd_priorita, "dashboard": cmd_dashboard, "pausa": cmd_pausa, "riprendi": cmd_riprendi,
         "annulla": cmd_annulla,
     }
     for name, fn in handlers.items():

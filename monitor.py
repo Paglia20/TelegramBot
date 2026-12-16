@@ -63,6 +63,46 @@ def source_group(src) -> str:
     return getattr(src, "group", None) or "default"
 
 
+def source_unit(src) -> str:
+    """Voce della lista di priorità: tutti i mercati eBay contano come una sola, "ebay"."""
+    return getattr(src, "quota_group", None) or source_group(src)
+
+
+class PriorityTurn:
+    """Un gruppo alla volta invia le notifiche. Se più gruppi aspettano, passa quello con priorità più alta."""
+
+    def __init__(self, rank):
+        self._rank = rank  # funzione: gruppo -> posizione, 0 = la più importante
+        self._busy = False
+        self._waiting: list = []
+
+    async def acquire(self, group):
+        if not self._busy:
+            self._busy = True
+            return
+        entry = (group, asyncio.get_running_loop().create_future())
+        self._waiting.append(entry)
+        try:
+            await entry[1]
+        except asyncio.CancelledError:
+            if entry in self._waiting:
+                self._waiting.remove(entry)
+            else:
+                self.release()  # il turno era già arrivato: lo passa al prossimo
+            raise
+
+    def release(self):
+        if not self._waiting:
+            self._busy = False
+            return
+        entry = min(self._waiting, key=lambda e: self._rank(e[0]))
+        self._waiting.remove(entry)
+        if entry[1].done():  # attesa annullata
+            self.release()
+        else:
+            entry[1].set_result(None)
+
+
 def group_settings(group: str):
     """Intervallo fisso (o None per usare il timer del bot) e quota del gruppo."""
     if group in config.GROUP_INTERVALS:
@@ -108,7 +148,7 @@ class Monitor:
         self.next_cycle_by_group: dict = {}
         self._running = 0
         self._stopping = False
-        self._lock = asyncio.Lock()
+        self._turn = PriorityTurn(self._group_rank)
         self.backlog: list = []
         self.catchup_floor = self._compute_catchup_floor()
 
@@ -138,7 +178,71 @@ class Monitor:
         return min(pending) if pending else 0.0
 
     def groups(self) -> list:
-        return list(dict.fromkeys(source_group(s) for s in self.sources.values()))
+        """I gruppi, in ordine di priorità."""
+        ranks = self._ranks()
+        ordered = sorted(self.sources.values(), key=lambda s: ranks[source_unit(s)])
+        return list(dict.fromkeys(source_group(s) for s in ordered))
+
+    def units(self) -> list:
+        """Le fonti in ordine di priorità: quello scelto dall'utente, altrimenti quello di config.py."""
+        place = {u: i for i, u in enumerate(config.SOURCE_PRIORITY)}
+        default = sorted(dict.fromkeys(source_unit(s) for s in self.sources.values()),
+                         key=lambda u: place.get(u, len(place)))
+        order = [u for u in self.store.source_order if u in default]
+        for i, unit in enumerate(default):
+            if unit not in order:  # fonte aggiunta dopo: subito dietro a quella che la precede in config.py
+                order.insert(order.index(default[i - 1]) + 1 if i else 0, unit)
+        return order
+
+    def unit_members(self, unit: str) -> list:
+        return [s.id for s in self.sources.values() if source_unit(s) == unit]
+
+    def enabled_units(self) -> list:
+        disabled = self.store.disabled_sources()
+        return [u for u in self.units() if any(sid not in disabled for sid in self.unit_members(u))]
+
+    def move_unit(self, unit: str, how: str) -> bool:
+        """Sposta una fonte accesa: up, down, top, bottom. Le fonti spente non contano come posto."""
+        active = self.enabled_units()
+        if unit not in active:
+            return False
+        i = active.index(unit)
+        j = {"up": i - 1, "down": i + 1, "top": 0, "bottom": len(active) - 1}.get(how, i)
+        if j == i or not 0 <= j < len(active):
+            return False
+        order = self.units()
+        order.remove(unit)
+        order.insert(order.index(active[j]) + (j > i), unit)
+        self.store.source_order = order
+        return True
+
+    def set_priority(self, order) -> bool:
+        """Nuovo ordine completo delle fonti accese. Le spente restano al loro posto."""
+        active = self.enabled_units()
+        if not isinstance(order, list) or not all(isinstance(u, str) for u in order) or sorted(order) != sorted(active):
+            return False
+        wanted = iter(order)
+        self.store.source_order = [next(wanted) if u in active else u for u in self.units()]
+        return True
+
+    def reset_priority(self):
+        self.store.source_order = []
+
+    def _ranks(self) -> dict:
+        return {unit: i for i, unit in enumerate(self.units())}
+
+    def _group_rank(self, group) -> int:
+        groups = self.groups()
+        return groups.index(group) if group in groups else len(groups)
+
+    def _by_priority(self, entries: list, source_of) -> list:
+        """Ordina per priorità della fonte. A pari priorità resta l'ordine di prima."""
+        ranks = self._ranks()
+
+        def rank(entry):
+            src = self.sources.get(source_of(entry))
+            return ranks[source_unit(src)] if src else len(ranks)
+        return sorted(entries, key=rank)
 
     def catalog(self) -> list:
         """Tutte le fonti conosciute, accese e spente, nell'ordine in cui sono state registrate."""
@@ -333,8 +437,11 @@ class Monitor:
             log.info("Pausa arrivata durante il controllo: %d annunci letti non notificati", stats.fetched)
             return
 
-        async with self._lock:
+        await self._turn.acquire(group)
+        try:
             matches = await self._process(listings, keywords, stats)
+        finally:
+            self._turn.release()
         for src in ready:
             health = self.health[src.id]
             if health.failures == 0 and health.last_ok >= stats.started_at:
@@ -407,7 +514,7 @@ class Monitor:
             return
         now = time.time()
         matcher = self._current_matcher()
-        for row in due:
+        for row in self._by_priority(due, lambda r: r["listing"].source):
             if self._halted():
                 return
             item = row["listing"]
@@ -489,7 +596,7 @@ class Monitor:
             cycle_fps.add(fp)
             outbox.append(("new", item, kw, fp))
 
-        outbox = backlog + outbox
+        outbox = self._by_priority(backlog + outbox, lambda entry: entry[1].source)
         limit = config.MAX_NOTIFICATIONS_PER_CYCLE
         if limit:
             self.backlog = outbox[limit:][: config.MAX_BACKLOG]

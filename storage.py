@@ -132,6 +132,15 @@ class Storage:
         self._set("group_intervals", {**self._get("group_intervals", {}), group: int(seconds)})
 
     @property
+    def source_order(self) -> list:
+        """Priorità delle fonti scelta dall'utente. Vuota = ordine di config.SOURCE_PRIORITY."""
+        return self._get("source_order", [])
+
+    @source_order.setter
+    def source_order(self, units: list):
+        self._set("source_order", list(units))
+
+    @property
     def last_active(self) -> float:
         """Ultima volta in cui un ciclo di controllo è terminato."""
         return float(self._get("last_active", 0) or 0)
@@ -263,6 +272,38 @@ class Storage:
             (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def search_notified(self, keyword: Optional[str] = None, sources: Optional[list] = None,
+                        price_min: Optional[float] = None, price_max: Optional[float] = None, limit: int = 50):
+        """(totale, annunci più recenti) che rispettano i filtri. I prezzi si confrontano in euro."""
+        rates = [(c, r) for c, r in config.EURO_RATES.items()]
+        euro = "price / CASE COALESCE(currency, 'EUR') " + "WHEN ? THEN ? " * len(rates) + "END"
+        euro_args = [x for pair in rates for x in pair]
+        where, args = ["dup_of IS NULL"], []
+        if keyword is not None:
+            where.append("keyword = ?")
+            args.append(keyword)
+        if sources is not None:
+            where.append(f"source IN ({','.join('?' * len(sources))})")
+            args += sources
+        if price_min is not None:
+            where.append("euro >= ?")
+            args.append(price_min)
+        if price_max is not None:
+            where.append("euro <= ?")
+            args.append(price_max)
+        query = f"FROM (SELECT *, {euro} AS euro FROM seen) WHERE {' AND '.join(where)}"
+        total = self.db.execute(f"SELECT COUNT(*) {query}", euro_args + args).fetchone()[0]
+        rows = self.db.execute(
+            f"SELECT title, price, currency, euro, url, source, keyword, first_seen, image {query} "
+            "ORDER BY first_seen DESC LIMIT ?", euro_args + args + [limit]).fetchall()
+        return total, [dict(r) for r in rows]
+
+    def notified_filters(self) -> tuple:
+        """(parole, fonti) che hanno almeno un annuncio nello storico."""
+        def values(column):
+            return [r[0] for r in self.db.execute(f"SELECT DISTINCT {column} FROM seen WHERE dup_of IS NULL")]
+        return values("keyword"), values("source")
 
     def notification_stats(self, since: float) -> dict:
         row = self.db.execute(
