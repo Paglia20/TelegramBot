@@ -219,6 +219,8 @@ NOTIFY_OLD_LISTINGS = False
 # Se il bot è rimasto spento, al riavvio notifica solo gli annunci delle ultime N ore,
 # non tutto quello che è uscito nel frattempo (evita valanghe dopo settimane di pausa).
 MAX_CATCHUP_HOURS = 2
+# I forum sono lenti (pochi annunci al giorno): con 2 ore si perderebbe quasi tutto ciò che esce a bot spento.
+FORUM_CATCHUP_HOURS = 72
 
 # Fuso orario per le date mostrate nelle notifiche.
 DISPLAY_TIMEZONE = "Europe/Rome"

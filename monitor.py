@@ -151,20 +151,27 @@ class Monitor:
         self._stopping = False
         self._turn = PriorityTurn(self._group_rank)
         self.backlog: list = []
-        self.catchup_floor = self._compute_catchup_floor()
+        self.catchup_floor = self._compute_catchup_floor(config.MAX_CATCHUP_HOURS)
+        for src in sources.values():  # le fonti lente recuperano più ore, vedi ForumSource
+            if getattr(src, "catchup_hours", None):
+                src.catchup_floor = self._compute_catchup_floor(src.catchup_hours)
 
-    def _compute_catchup_floor(self) -> float:
+    def _floor_for(self, source_id: str) -> float:
+        own = getattr(self.sources.get(source_id), "catchup_floor", None)
+        return self.catchup_floor if own is None else own
+
+    def _compute_catchup_floor(self, hours: float) -> float:
         """Annunci pubblicati prima di questo momento non vengono notificati.
 
         Se il bot era spento da poco, si riparte da dove si era rimasti (con 15 minuti di margine).
-        Se era spento da molto, si recuperano solo le ultime MAX_CATCHUP_HOURS ore.
+        Se era spento da molto, si recuperano solo le ultime `hours` ore.
         """
         now = time.time()
-        floor = now - config.MAX_CATCHUP_HOURS * 3600
+        floor = now - hours * 3600
         last = self.store.last_active
         if last:
             floor = max(floor, last - config.NEW_KEYWORD_LOOKBACK_MINUTES * 60)
-            if now - last > 3600:
+            if now - last > 3600 and hours == config.MAX_CATCHUP_HOURS:
                 log.info("Il bot era spento da %d minuti: notifico solo gli annunci dopo le %s",
                          (now - last) // 60, time.strftime("%d/%m %H:%M", time.localtime(floor)))
         return min(floor, now)
@@ -612,7 +619,7 @@ class Monitor:
                 continue
             w = kw or found_kw
             if (not config.NOTIFY_OLD_LISTINGS and item.created_at
-                    and item.created_at.timestamp() < max(max(w.created_at, w.since) - lookback, self.catchup_floor)):
+                    and item.created_at.timestamp() < max(max(w.created_at, w.since) - lookback, self._floor_for(item.source))):
                 continue
             fp = fingerprint(item.seller, item.title)
             if kw is None:

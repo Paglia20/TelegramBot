@@ -218,6 +218,8 @@ class ForumSource(KeywordSource):
         self.feeds = info["feeds"]
         self.date_is_activity = info["date_is_activity"]
         self.parse, self.base = PARSERS[info["engine"]]
+        self.catchup_hours = config.FORUM_CATCHUP_HOURS
+        self.catchup_floor: Optional[float] = None  # lo imposta il monitor: da quando recuperare dopo uno stop
         self._highest: dict = {}
         self._new_since: dict = {}
         self._threads: dict = {}
@@ -278,10 +280,12 @@ class ForumSource(KeywordSource):
     def _interesting(self, item: Listing) -> bool:
         return any(contains_phrase(term, item.title, item.text) for term in self._keywords)
 
-    @staticmethod
-    def _floor(now: datetime) -> datetime:
+    def _floor(self, now: datetime) -> datetime:
         """Per una discussione mai aperta: i movimenti più vecchi di così non fanno notizia."""
-        return now - timedelta(hours=config.MAX_CATCHUP_HOURS)
+        floor = now - timedelta(hours=self.catchup_hours)
+        if self.catchup_floor is None:
+            return floor
+        return max(floor, datetime.fromtimestamp(self.catchup_floor, timezone.utc))
 
     def _needs_page(self, item: Listing, now: datetime) -> bool:
         thread = self._threads.get(item.item_key)

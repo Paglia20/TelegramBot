@@ -335,6 +335,26 @@ class ForumTest(SourceCase):
         self.assertEqual(updates[0].excerpt, "venditore: Price dropped: $2,500")
         self.assertEqual(updates[0].url, "https://www.ferrarichat.com/forum/posts/2/")
 
+    async def test_after_a_stop_forums_recover_days_not_hours(self):
+        now = datetime.now(timezone.utc)
+        ago = lambda h: now - timedelta(hours=h)
+        site = ForumSite(self, now)
+        # 200 aperta a bot spento; 201 vecchia con una risposta a bot spento; 202 ferma da prima dello stop
+        site.feed = [("F355 wheels", 200, "", ago(5)), ("F355 seats", 201, "", ago(6)), ("F355 book", 202, "", ago(30))]
+        site.pages = {200: fc_page(fc_post(1, "Ken", ago(5), "Asking $3k")),
+                      201: fc_page(fc_post(2, "Ken", ago(90), "x"), fc_post(3, "Bob", ago(30), "old"), fc_post(4, "Bob", ago(6), "new"))}
+        for stopped_hours, expected in ((20, ["ferrarichat:200", "ferrarichat:201#r4"]), (1, [])):
+            store, notifier = temp_storage(), FakeNotifier()
+            add_old_keyword(store, "f355", hours_ago=500)
+            store._set("last_active", ago(stopped_hours).timestamp())
+            src = ForumSource("ferrarichat", site.client())
+            with fast_forum():
+                await Monitor(store, notifier, {src.id: src}).run_cycle("ferrarichat")
+            self.assertEqual(sorted(x[0].item_key for x in notifier.sent), expected)
+            if expected:
+                self.assertEqual([x[0].header for x in notifier.sent if x[0].header], ["1 risposta nuova"])
+        self.assertNotIn(202, site.opened)
+
     async def test_replies_can_be_switched_off(self):
         now = datetime.now(timezone.utc)
         site = ForumSite(self, now)

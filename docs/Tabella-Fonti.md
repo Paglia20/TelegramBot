@@ -68,6 +68,8 @@ Un forum non offre dati in JSON, ma le sue pagine sono pubbliche e il testo dei 
 
 **Le risposte nuove.** FerrariChat le segnala nel feed, quindi arrivano entro un giro. Ferrarista no, quindi il monitor ripassa ogni 3 ore sulle discussioni che ti interessano. Vengono seguite solo le discussioni ancora presenti nei feed (50 per sezione su FerrariChat, 25 su Ferrarista).
 
+**Sono fonti lente, e solo di auto.** Il 16 dicembre 2026 FerrariChat ha avuto 9 discussioni con movimento in 24 ore, Ferrarista 4 in una settimana. Per questo, dopo uno spegnimento, i forum recuperano fino a 3 giorni (`FORUM_CATCHUP_HOURS`) e non 2 ore come gli altri siti. Serve anche una parola adatta: con "Pokemon" non troveranno mai niente, con "ferrari" quasi tutto.
+
 **Le pagine riservate ai soci** vengono saltate, senza fermare la fonte. Se invece compare una verifica di Cloudflare, la fonte si ferma per un'ora come tutte le altre.
 
 Si regola tutto in `config.py`: `FORUM_MATCH_TEXT`, `FORUM_NOTIFY_REPLIES`, `FORUM_MAX_PAGES_PER_CYCLE`, `FORUM_RECHECK_SECONDS`. Il codice è in `sources/forum.py`.
