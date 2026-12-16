@@ -448,10 +448,10 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         code = await self.invite_code()
         friend = FakeChat(chat_id=99, blocked=True)
         bot = FakeTelegramBot()
-        await ui.cmd_start(FakeUpdate(friend, user=FakeUser("Mattia")), self.ctx_with_bot(bot, [code]))
+        await ui.cmd_start(FakeUpdate(friend, user=FakeUser("Luca")), self.ctx_with_bot(bot, [code]))
         self.assertTrue(ui.is_authorized(self.store, 99))
         self.assertEqual(bot.messages[0][0], CHAT_ID)
-        self.assertIn("Mattia si è collegato", bot.messages[0][1])
+        self.assertIn("Luca si è collegato", bot.messages[0][1])
         self.assertIn("ha bloccato il bot", bot.messages[0][1])
 
     async def test_error_handler_never_raises(self):

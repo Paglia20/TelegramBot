@@ -253,7 +253,7 @@ Esposta su internet, va protetta. Il sistema a link temporanei che hai è una bu
 
 ## Decisioni
 
-Confermate da Giovanni il 6 dicembre 2026: tutte come proposte, tranne D2 (nessun filtro) e D9 (nessun riepilogo).
+Confermate il 6 dicembre 2026: tutte come proposte, tranne D2 (nessun filtro) e D9 (nessun riepilogo).
 
 | # | Decisione | Mia proposta |
 |---|---|---|

@@ -38,7 +38,7 @@ L'indirizzo è pubblico: chiunque può provare ad aprirlo. Ecco cosa lo ferma.
 
 - Nessun sistema pubblico è sicuro al 100%. Qui il danno massimo è limitato ai comandi del bot: non si leggono né `.env` né altri file.
 - Qualcuno può rallentare la mini app con molte richieste. C'è un tetto alle connessioni. Se succede, spegni Funnel (punto 6): bot e menu continuano.
-- Il nome del computer e della rete Tailscale finiscono in un registro pubblico dei certificati. Per questo si usa un nome neutro, `annunci`, e non "MacBook di Giovanni".
+- Il nome del computer e della rete Tailscale finiscono in un registro pubblico dei certificati. Per questo si usa un nome neutro, `annunci`, e non "MacBook di" seguito dal tuo nome.
 - Funnel è ancora segnato come "beta" da Tailscale.
 
 ## 3. Attivarla sul Mac
@@ -79,15 +79,11 @@ Su Mac serve la versione da riga di comando (Homebrew). La documentazione di Tai
    ```
 7. In https://login.tailscale.com/admin/machines apri il menu della macchina `annunci` e scegli **Disable key expiry**. Altrimenti dopo circa 6 mesi il collegamento scade e la mini app smette di aprirsi.
 
-Non pubblicare mai la porta 8765.
+Non pubblicare mai la porta 8765, quella della dashboard del computer.
 
 ## 4. Collegarla al bot
 
 **Lo fa già il bot.** Quando parte con `MINIAPP_URL`, mette il pulsante **Dashboard** accanto al campo di testo, solo nella tua chat e in quelle degli invitati. La trovi anche in cima a `/menu` e con `/dashboard`.
-
-**Con @BotFather, se vuoi:** `/mybots`, scegli il bot, **Bot Settings**, **Menu Button**, incolla l'indirizzo e poi il testo `Dashboard`. La differenza è che così il pulsante lo vede chiunque apra il bot. Gli estranei restano fuori lo stesso, ma scoprono l'indirizzo.
-
-Non abilitare la "Main Mini App": aggiunge un pulsante pubblico sul profilo del bot e non serve.
 
 ## 5. Passare al Raspberry
 

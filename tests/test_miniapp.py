@@ -123,7 +123,7 @@ class DoorTest(MiniAppCase):
         for path in ("/", "/app.css", "/app.js"):
             res = self.client().get(path)
             self.assertEqual(res.status_code, 200)
-            for secret in ("parola-segreta", TOKEN, "Giovanni", str(OWNER)):
+            for secret in ("parola-segreta", TOKEN, "Nome & C", str(OWNER)):
                 self.assertNotIn(secret, res.text)
 
     def test_wrong_keys(self):
