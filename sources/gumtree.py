@@ -59,6 +59,10 @@ def _details(html: str) -> Optional[list]:
 
 def _tiles(tree) -> dict:
     """id annuncio -> (link, foto) dalle schede HTML."""
+    # Con zero risultati Gumtree riempie la pagina di annunci che non c'entrano ("Results from outside
+    # your search"). Non sono risultati: contarli farebbe credere che il formato sia cambiato.
+    for box in tree.css('[data-q="nearby-results"]'):
+        box.decompose()
     result = {}
     for tile in tree.css('[data-q="search-result"]'):
         anchor = tile.css_first('a[data-q="search-result-anchor"]')
