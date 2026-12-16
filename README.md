@@ -47,7 +47,7 @@ Poi crea il file `.env` partendo da `.env.example` e riempilo:
 
 Le chiavi stanno solo nel `.env`, che non va mai nel commit.
 
-Avvio: `python main.py`. Per fermarlo: Ctrl+C, il bot chiude in ordine e salva lo stato.
+Avvio: `python main.py`. Per fermarlo: Ctrl+C, il bot chiude in ordine, salva lo stato e ti scrive su Telegram che è spento. Lo fa anche se chiudi la finestra del terminale o lo ferma systemd. Il messaggio non può arrivare se il bot si blocca, se manca la corrente o la rete, o se il computer va in stop.
 
 ### Com'è organizzata la cartella
 
@@ -196,6 +196,8 @@ Le ricerche in più vanno piano apposta, per non consumare la quota di eBay e no
 
 Aspettati pochi annunci nuovi: la ricerca semplice è ordinata dal più recente e di solito li contiene già. I forum e FerrariChat Ads vengono letti per intero, quindi lì non c'è nessuna ricerca in più.
 
+Se un annuncio corrisponde a più parole, ti arriva una notifica sola che le elenca tutte, e nella pagina Annunci lo trovi filtrando per ciascuna. Quando aggiungi una parola, il bot la associa anche agli annunci già nello storico, senza mandarti altri avvisi.
+
 Se allarghi una parola ad altre fonti o alzi il limite di prezzo, non ti arrivano gli annunci vecchi: solo quelli nuovi da lì in poi.
 
 ### Recupero: quanto tornare indietro
@@ -206,7 +208,7 @@ Con un valore scelto ti arrivano tutti gli annunci di quel periodo che non hai a
 
 **Nell'uso normale tieni un valore basso, fino a 3 giorni. Quelli alti servono solo per una prova.** Il monitor legge più pagine, quindi il sito può bloccarlo, e possono arrivare centinaia di messaggi. Per contenere il rischio:
 
-- legge una pagina vecchia per giro, al massimo 10 per parola (`WINDOW_MAX_PAGES`); su eBay 3 da 200 annunci per mercato;
+- legge le parole a turno, una pagina vecchia per giro, al massimo 10 per parola (`WINDOW_MAX_PAGES`); su eBay 3 da 200 annunci per mercato;
 - invia 10 annunci vecchi per volta (`WINDOW_SEND_PER_CYCLE`), e quelli appena usciti passano davanti;
 - se riporti il valore in basso, quelli vecchi ancora in attesa non partono più.
 

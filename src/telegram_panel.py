@@ -432,7 +432,8 @@ def view_window(ctx, unit: str):
     monitor = _monitor(ctx)
     chosen = monitor.store.windows.get(unit)
     limits = monitor.window_limits(unit)
-    text = (f"<b>Recupero di {html.escape(unit_name(unit))}</b>\n\nAdesso: {window_line(monitor, unit)}\n\n"
+    text = (f"<b>Recupero di {html.escape(unit_name(unit))}</b>\n\nAdesso: {window_line(monitor, unit)}\n"
+            f"{html.escape(monitor.window_progress(unit))}\n\n"
             f"{html.escape(WINDOW_HELP)}\n\n" + (f"{html.escape(limits)}\n\n" if limits else "")
             + f"\u26A0 <b>Attenzione.</b> {html.escape(WINDOW_WARNING)}")
     kb = _pairs([BTN(("\u2705 " if s == chosen else "") + window_text(s),
@@ -461,6 +462,7 @@ def view_timer(ctx, page: int = 0):
 
 def view_keywords(ctx, page: int = 0):
     store = _store(ctx)
+    _monitor(ctx).link_words()
     items, counts = store.keywords(), store.keyword_counts()
     lines = []
     for k in items:
@@ -491,6 +493,7 @@ def view_keyword(ctx, keyword_id: int):
     k = _store(ctx).keyword(keyword_id)
     if k is None:
         return view_keywords(ctx)
+    _monitor(ctx).link_words()
     text = (f"<b>{html.escape(k.term)}</b>\n\nAnnunci trovati: {_store(ctx).keyword_counts().get(k.term, 0)}\n"
             f"Cerca in: {html.escape(units_text(k))}\nPrezzo: {prices_text(k) or 'nessun limite'}")
     kb = [[BTN("Dove cercare", callback_data=f"kc:{k.id}"), BTN("Limite di prezzo", callback_data=f"kp:{k.id}")],

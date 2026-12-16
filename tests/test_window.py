@@ -84,11 +84,26 @@ class WindowTest(unittest.IsolatedAsyncioTestCase):
             self.monitor.set_window("subito", 0)
             self.assertEqual(await self.cycles(1), 4)  # il nuovo più tre vecchi
             self.assertEqual((len(self.monitor.backlog), len(self.src.pages)), (6, 1))
-            await self.cycles(1)
-            self.assertEqual(len(self.src.pages), 1)  # niente altre pagine finché c'è coda
+            self.assertEqual([x[0].item_key for x in self.notifier.sent], [f"ebay:{i}" for i in range(4)])  # dal più recente
+            self.assertEqual(self.monitor.window_progress("subito"),
+                             "Recupero in corso: 6 annunci da inviare; da leggere ancora f355.")
+            with patch_config(WINDOW_SEND_PER_CYCLE=0, WINDOW_MAX_WAITING=5):
+                await self.cycles(1)
+            self.assertEqual(len(self.src.pages), 1)  # niente altre pagine finché la coda è lunga
             self.monitor.set_window("subito", None)
             self.assertEqual(self.monitor.backlog, [])
-            self.assertEqual(await self.cycles(3), 7)
+            self.assertEqual(await self.cycles(3), 4)
+
+    async def test_every_word_gets_its_turn(self):
+        self.store.add_keyword("numero 3")
+        with patch_config(WINDOW_SEND_PER_CYCLE=1):
+            self.monitor.set_window("subito", 0)
+            await self.cycles(4)
+            self.assertEqual(self.src.pages, [("f355", 1), ("numero 3", 1), ("f355", 2), ("numero 3", 2)])
+            self.assertEqual(self.store.window_done, [])  # c'è ancora coda
+        await self.cycles(6)
+        self.assertEqual(len(self.store.window_done), 2)
+        self.assertEqual((len(self.notifier.sent), self.monitor.window_progress("subito")), (35, ""))
 
     async def test_waiting_ones_leave_between_cycles(self):
         with patch_config(WINDOW_SEND_PER_CYCLE=3):

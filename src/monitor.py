@@ -172,6 +172,7 @@ class Monitor:
             if getattr(src, "catchup_hours", None):
                 src.catchup_floor = self._compute_catchup_floor(src.catchup_hours)
         self._deep: dict = {}  # "fonte|parola" -> a che punto è la lettura delle pagine vecchie
+        self._linked = None  # parole ed esclusioni dell'ultimo link_words
         self._last_send = 0.0
         if store.last_active and time.time() - store.last_active > 3600:
             store.window_done = []  # spento a lungo: può mancare qualcosa anche oltre la prima pagina
@@ -257,31 +258,57 @@ class Monitor:
             return "Di questo sito leggo solo la prima pagina, quindi non vado più indietro di così."
         return "Questo sito dice solo il giorno, non l'ora: sotto le 24 ore non recupero niente di vecchio." if src.day_dates else ""
 
-    def _deep_next(self, src, keywords: list) -> Optional[str]:
-        """La prossima parola di cui leggere le pagine vecchie su questa fonte, None se non c'è niente da fare."""
+    def _deep_todo(self, src, keywords: list) -> list:
+        """Le parole di cui recuperare ancora qualcosa su questa fonte."""
         window = self.window(src.id)
-        if window is None or not getattr(src, "paged", False) or self.health[src.id].failures:
-            return None
+        if window is None or not getattr(src, "paged", False):
+            return []
         if window and (not src.dated or (src.day_dates and window < 86400)):
-            return None
+            return []
         done = set(self.store.window_done)
-        return next((k.term for k in self.keywords_for(src, keywords) if f"{src.id}|{k.term}" not in done), None)
+        return [k.term for k in self.keywords_for(src, keywords) if f"{src.id}|{k.term}" not in done]
+
+    def _deep_next(self, src, keywords: list) -> Optional[str]:
+        """La prossima parola da leggere: a turno, così una parola con tanti annunci non fa aspettare le altre."""
+        if self.health[src.id].failures:
+            return None
+        states = {term: self._deep.get(f"{src.id}|{term}") for term in self._deep_todo(src, keywords)}
+        open_terms = [t for t, state in states.items() if not (state and state["end"])]
+        return min(open_terms, key=lambda t: states[t]["page"] + states[t]["errors"] if states[t] else 0, default=None)
+
+    def _deep_finish(self, src, keywords: list):
+        """Segna come fatto solo a coda vuota: se il bot si spegne prima, al riavvio si ricomincia."""
+        keys = [f"{src.id}|{term}" for term in self._deep_todo(src, keywords)]
+        if not keys or any(not self._deep.get(k, {}).get("end") for k in keys) \
+                or any(e[1].source == src.id and self._is_old(e) for e in self.backlog):
+            return
+        for key in keys:
+            self._deep.pop(key)
+        current = {f"{s.id}|{k.term}" for s in self.sources.values() for k in keywords}
+        self.store.window_done = [k for k in self.store.window_done if k in current] + keys
+        log.info("%s: recupero completato", src.name)
+
+    def window_progress(self, unit: str) -> str:
+        """A che punto è il recupero di una fonte, vuota se non c'è niente in corso."""
+        keywords, waiting, words = self.store.keywords(), 0, {}
+        for entry in self.backlog:
+            waiting += self.unit_of(entry[1].source) == unit and self._is_old(entry)
+        for src in self.active_sources():
+            if source_unit(src) == unit:
+                for term in self._deep_todo(src, keywords):
+                    if not self._deep.get(f"{src.id}|{term}", {}).get("end"):
+                        words[term] = True
+        parts = ([f"{waiting} {'annuncio' if waiting == 1 else 'annunci'} da inviare"] if waiting else []) \
+            + ([f"da leggere ancora {', '.join(words)}"] if words else [])
+        return f"Recupero in corso: {'; '.join(parts)}." if parts else ""
 
     async def _fetch_deep(self, src, keywords: list, stats: CycleStats) -> list:
         """Legge una pagina vecchia per volta, dalla più recente, finché arriva al limite della finestra."""
         term = self._deep_next(src, keywords)
-        if term is None or self._halted() or self.is_paused_by_quota(src):
+        if term is None or self._halted() or self.is_paused_by_quota(src) \
+                or sum(map(self._is_old, self.backlog)) >= config.WINDOW_MAX_WAITING:
             return []
-        key = f"{src.id}|{term}"
-        state = self._deep.setdefault(key, {"page": 1, "errors": 0, "seen": set(), "end": False})
-        if any(self._is_old(e) for e in self.backlog):
-            return []  # prima si inviano quelli già trovati
-        if state["end"]:
-            # Segnato come fatto solo a coda vuota: se il bot si spegne prima, al riavvio si ricomincia.
-            self._deep.pop(key)
-            current = {f"{s.id}|{k.term}" for s in self.sources.values() for k in keywords}
-            self.store.window_done = [k for k in self.store.window_done if k in current] + [key]
-            return await self._fetch_deep(src, keywords, stats)
+        state = self._deep.setdefault(f"{src.id}|{term}", {"page": 1, "errors": 0, "seen": set(), "end": False})
         has_quota = bool(getattr(src, "quota_group", None))
         stats.add_requests(1, has_quota)
         try:
@@ -687,6 +714,8 @@ class Monitor:
 
         results = await asyncio.gather(*(self._fetch(src, words[src.id], stats) for src in ready))
         results += await asyncio.gather(*(self._fetch_extra(src, keywords, stats) for src in ready))
+        for src in ready:
+            self._deep_finish(src, keywords)
         deep = [src for src in ready if self._deep_next(src, keywords)][: config.WINDOW_SOURCES_PER_CYCLE]
         # Prima le pagine vecchie: dove il sito dà solo il giorno, la data giusta è la loro.
         results = await asyncio.gather(*(self._fetch_deep(src, keywords, stats) for src in deep)) + results
@@ -791,7 +820,7 @@ class Monitor:
                 self.store.outbox_remove(item.item_key)
                 continue
             old_price = row["old_price"] if row["kind"] == "drop" else None
-            if await self.notifier.send_listing(item, kw.term, old_price=old_price):
+            if await self.notifier.send_listing(item, ", ".join(matcher.words_for(item)), old_price=old_price):
                 self.store.outbox_remove(item.item_key)
                 stats.notified += 1
                 log.info("Notifica in coda inviata al tentativo %d: %s", row["attempts"] + 1, item.title)
@@ -799,7 +828,17 @@ class Monitor:
                 delay = min(30 * 2 ** row["attempts"], OUTBOX_MAX_DELAY_SECONDS)
                 self.store.outbox_retry_later(item.item_key, delay)
 
+    def link_words(self):
+        """Se parole o esclusioni sono cambiate, associa gli annunci già visti anche alle parole nuove. Non avvisa."""
+        state = (self.store.keywords(), self.store.excludes())
+        if state == self._linked:
+            return
+        self._linked, matcher = state, self._current_matcher()
+        for item in self.store.seen_listings():
+            self.store.add_words(item.item_key, matcher.words_for(item, sale=False))
+
     async def _process(self, listings: list, keywords: list, stats: CycleStats):
+        self.link_words()
         await self._flush_outbox(stats)
         matcher = self._matcher(keywords)
         found: dict = {}
@@ -845,6 +884,7 @@ class Monitor:
                 continue
             row = self.store.get_seen(item.item_key)
             if row is not None:
+                self.store.add_words(item.item_key, matcher.words_for(item))
                 if kw is not None and self._is_price_drop(row, item):
                     outbox.append(("drop", item, kw, row))
                 elif now - row["last_seen"] > TOUCH_EVERY_SECONDS:
@@ -865,7 +905,7 @@ class Monitor:
                     continue
                 original = self.store.find_fingerprint(fp, window_start)
                 if original:
-                    self.store.insert_seen(item, fp, kw.term, dup_of=original)
+                    self.store.insert_seen(item, fp, kw.term, dup_of=original, words=matcher.words_for(item))
                     stats.duplicates += 1
                     log.info("Doppione di %s ignorato: %s (%s)", original, item.title, item.source_name)
                     continue
@@ -878,7 +918,10 @@ class Monitor:
             self.backlog = outbox[limit:][: config.MAX_BACKLOG]
             outbox = outbox[:limit]
         else:
-            old = [entry for entry in outbox if self._is_old(entry)]
+            # I vecchi partono dal più recente, come nella ricerca del sito.
+            old = self._by_priority(sorted((entry for entry in outbox if self._is_old(entry)),
+                                           key=lambda entry: entry[1].created_at.timestamp(), reverse=True),
+                                    lambda entry: entry[1].source)
             waiting = old[config.WINDOW_SEND_PER_CYCLE:][: config.MAX_BACKLOG]
             fresh = [entry for entry in outbox if not self._is_old(entry)]
             outbox, self.backlog = fresh + old[: config.WINDOW_SEND_PER_CYCLE], waiting
@@ -897,21 +940,24 @@ class Monitor:
                 log.info("Pausa: %d notifiche non inviate, partiranno quando riprende il monitoraggio",
                          len(outbox) - position)
                 break
-            kw = self._current_matcher().match_item(item)
+            current = self._current_matcher()
+            kw = current.match_item(item)
             if kw is None:
                 dropped += 1
                 continue
+            words = current.words_for(item)
             if kind == "new":
-                sent = await self.notifier.send_listing(item, kw.term)
-                self.store.insert_seen(item, extra, kw.term)
+                sent = await self.notifier.send_listing(item, ", ".join(words))
+                self.store.insert_seen(item, extra, kw.term, words=words)
                 if not sent:
                     self.store.outbox_add("new", item, kw.term)
                     log.warning("Notifica non inviata, messa in coda: %s", item.title)
             else:
-                sent = await self.notifier.send_listing(item, kw.term, old_price=extra["price"])
+                sent = await self.notifier.send_listing(item, ", ".join(words), old_price=extra["price"])
                 self.store.touch_seen(extra, item, new_price=item.price)
                 if extra["dup_of"]:
                     self.store.now_notified(item.item_key, kw.term)
+                self.store.add_words(item.item_key, words)
                 if not sent:
                     self.store.outbox_add("drop", item, kw.term, old_price=extra["price"])
             if sent:

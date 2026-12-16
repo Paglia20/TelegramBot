@@ -131,6 +131,19 @@ class Matcher:
             return None
         return next((kw for kw in usable if contains_phrase(kw.term, item.title, item.text)), None)
 
+    def words_for(self, item, sale: bool = True) -> list:
+        """Tutte le parole con cui un annuncio corrisponde, dalla più precisa. La prima è quella di match_item.
+
+        sale=False salta il controllo delle parole di vendita: serve per gli annunci già accettati.
+        """
+        if self.excluded_by(item.title) or (sale and not self.looks_for_sale(item)):
+            return []
+        unit, parsed = self.unit_of(item.source), _Title(item.title)
+        usable = [kw for kw in self.keywords if kw.covers(unit) and price_allowed(kw, item)]
+        in_title = [kw.term for kw in usable if _term_matches(kw.norm, parsed)]
+        return in_title + [kw.term for kw in usable if item.text and kw.term not in in_title
+                           and contains_phrase(kw.term, item.title, item.text)]
+
     def excluded_by(self, title: str) -> Optional[str]:
         parsed = _Title(title)
         for word in self.excludes:

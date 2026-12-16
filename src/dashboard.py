@@ -522,6 +522,7 @@ class Dashboard:
             })
 
         groups = self._groups(disabled)
+        monitor.link_words()
         counts = store.keyword_counts()
         names = {info["id"]: info["name"] for info in monitor.catalog()}
         recent = store.recent_notified(20)

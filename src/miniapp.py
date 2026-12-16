@@ -262,7 +262,7 @@ class MiniApp:
             out.append({"id": unit, "name": unit_name(unit), "markets": ids, "groups": list(groups),
                         "position": active.index(unit) + 1 if unit in active else 0,
                         "window": monitor.store.windows.get(unit), "window_default": monitor.default_window(unit),
-                        "window_limits": monitor.window_limits(unit)})
+                        "window_limits": monitor.window_limits(unit), "window_progress": monitor.window_progress(unit)})
         return out
 
     async def _status(self, request: Request) -> Response:
@@ -301,6 +301,7 @@ class MiniApp:
     async def _listings(self, request: Request) -> Response:
         """Annunci già inviati, filtrati per parola, fonte (anche un solo mercato eBay) e prezzo in euro."""
         query, sources = request.query_params, self.monitor.sources
+        self.monitor.link_words()
         unit = query.get("source")
         members = (self.monitor.unit_members(unit) or [unit]) if unit else None
         try:

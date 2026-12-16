@@ -261,6 +261,7 @@ WINDOW_SAFE_SECONDS = 3 * 86400   # oltre questo valore le schermate avvisano: s
 WINDOW_MAX_PAGES = 10
 EBAY_WINDOW_MAX_PAGES = 3         # da 200 annunci l'una, per ogni mercato
 WINDOW_SOURCES_PER_CYCLE = 3      # mercati dello stesso gruppo che leggono pagine vecchie nello stesso giro
+WINDOW_MAX_WAITING = 100          # con più annunci vecchi in attesa non si leggono altre pagine
 WINDOW_SEND_PER_CYCLE = 10        # annunci vecchi inviati per volta: quelli appena usciti passano davanti
 
 # Fuso orario per le date mostrate nelle notifiche.

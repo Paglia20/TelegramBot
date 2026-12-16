@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import logging.handlers
+import signal
 import sys
 from pathlib import Path
 
@@ -40,6 +41,7 @@ def setup_file_log():
 
 log = logging.getLogger("main")
 STOP_TIMEOUT_SECONDS = 20
+GOODBYE_TIMEOUT_SECONDS = 5
 EVENTS = EventLog()
 logging.getLogger().addHandler(EVENTS)
 
@@ -113,9 +115,27 @@ async def on_stop(app: Application):
             log.warning("Il monitor non si è fermato in %d s, lo interrompo", STOP_TIMEOUT_SECONDS)
         except asyncio.CancelledError:
             pass
+        await say_goodbye(monitor.notifier)
     for server in (app.bot_data.get("dashboard"), app.bot_data.get("miniapp")):
         if server:
             await server.stop()
+
+
+async def say_goodbye(notifier: Notifier):
+    """Avvisa su Telegram che il bot è spento. Se Telegram non risponde subito, il bot si chiude lo stesso."""
+    try:
+        await asyncio.wait_for(notifier.alert("il bot è spento. Non cerca annunci e non risponde finché non lo riavvii."),
+                               timeout=GOODBYE_TIMEOUT_SECONDS)
+    except Exception as exc:
+        log.warning("Messaggio di spegnimento non inviato: %s", exc or type(exc).__name__)
+
+
+def stop_signals() -> list:
+    """Ctrl+C, systemd e, dove esiste, la chiusura della finestra del terminale (non con nohup, che la ignora)."""
+    signals = [signal.SIGINT, signal.SIGTERM, signal.SIGABRT]
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) == signal.SIG_DFL:
+        signals.append(signal.SIGHUP)
+    return signals
 
 
 async def on_shutdown(app: Application):
@@ -145,7 +165,7 @@ def main():
     app.bot_data["store"] = Storage(config.DB_PATH)
     telegram_ui.register(app)
     log.info("Bot avviato. eBay: %s. Database: %s", config.EBAY_ENV, config.DB_PATH)
-    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True, stop_signals=stop_signals())
 
 
 if __name__ == "__main__":

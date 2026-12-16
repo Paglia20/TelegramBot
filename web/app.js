@@ -218,7 +218,8 @@
     return el('div', { class: 'card window' },
       el('div', { class: 'window-head' }, el('strong', { text: 'Recupero' }), value), slider,
       el('div', { class: 'window-ends' }, el('span', { text: steps[0].text }), el('span', { text: steps[steps.length - 1].text })),
-      el('p', { class: 'hint', text: help }), u.window_limits ? el('p', { class: 'hint', text: u.window_limits }) : null, alert,
+      el('p', { class: 'hint', text: help }), u.window_limits ? el('p', { class: 'hint', text: u.window_limits }) : null,
+      live('p', () => state.units.find(x => x.id === u.id)?.window_progress || '', { class: 'progress' }), alert,
       u.window == null ? null : el('button', { class: 'link', type: 'button', text: 'Torna al valore predefinito', onclick: () => save(null, 'predefinito') }));
   }
   function renderSheet() {
@@ -430,7 +431,7 @@
     $('ads-count').textContent = `${ads.total} ${ads.total === 1 ? 'annuncio' : 'annunci'} ${onlySaved ? (ads.total === 1 ? 'salvato' : 'salvati') : `negli ultimi ${ads.days} giorni`}`
       + (priced ? '. Altre valute convertite con cambio indicativo; senza prezzo esclusi.' : '');
     $('ads-more').hidden = ads.listings.length >= ads.total || ads.listings.length >= ads.max;
-    const key = JSON.stringify(ads.listings.map(r => [r.code, r.first_seen, r.price, r.saved]));
+    const key = JSON.stringify(ads.listings.map(r => [r.code, r.first_seen, r.price, r.saved, r.keyword]));
     if (key === adsKey && ads.total) return;  // niente di nuovo: non ricaricare le foto
     adsKey = key;
     fill('ads', ads.listings.map(r => {
@@ -439,7 +440,8 @@
       return el('li', {},
         img ? el('img', { class: 'thumb', src: img, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.target.removeAttribute('src') }) : el('span', { class: 'thumb' }),
         el('div', { class: 'grow' }, url ? el('a', { class: 'ad', href: url, rel: 'noopener noreferrer', target: '_blank', text: r.title, onclick: (e) => openAd(e, url) }) : el('strong', { text: r.title }),
-          el('small', { text: `${price} - ${r.source_name} - ${clock(r.first_seen)}` })),
+          el('small', { text: `${price} - ${r.source_name} - ${clock(r.first_seen)}` }),
+          el('small', { class: 'words', text: r.keyword })),
         el('button', { class: 'star', type: 'button', 'aria-pressed': String(r.saved), 'aria-label': `${r.saved ? 'Togli dai salvati' : 'Salva'}: ${r.title}`, text: r.saved ? '★' : '☆',
           onclick: () => act(() => api('POST', '/api/saved', { code: r.code, saved: !r.saved }), r.saved ? 'Tolto dai salvati' : 'Salvato') }));
     }), onlySaved && !set.length ? 'Nessun annuncio salvato. Tocca la stella accanto a un annuncio per tenerlo qui.' : set.length ? 'Nessun annuncio con questi filtri.' : 'Ancora nessun annuncio. Arrivano solo quelli pubblicati dopo che hai aggiunto la parola.');
