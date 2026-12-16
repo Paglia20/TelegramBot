@@ -500,8 +500,8 @@
   $('ads-more').addEventListener('click', () => { adsLimit += PAGE; loadAds(); });
   $('clear').addEventListener('click', async () => {
     const n = state.stats.clearable;
-    if (!await ask(`Cancello lo storico: ${n} annunci. Parole, salvati e impostazioni restano. Per gli annunci cancellati non ti avviserò più se il prezzo scende. Prima faccio una copia di sicurezza. Continuo?`)) return;
-    if (await ask(`Ultima conferma: cancello ${n} annunci?`)) act(() => api('POST', '/api/clear', { confirm: true }), (r) => `Tolti ${r.removed} annunci`);
+    if (!await ask(`Cancello lo storico: ${n} annunci. Parole, salvati e impostazioni restano. Ai prossimi controlli ti arrivano di nuovo gli annunci recenti, anche già visti. Prima faccio una copia di sicurezza. Continuo?`)) return;
+    if (await ask(`Ultima conferma: cancello ${n} annunci?`)) act(() => api('POST', '/api/clear', { confirm: true }), (r) => `Tolti ${r.removed} annunci. I recenti arriveranno di nuovo`);
   });
   $('invite').addEventListener('click', () => act(() => api('POST', '/api/people/invite'), (r) => {
     $('invite-text').textContent = `Vale ${r.hours} ore e per una sola persona. Mandalo solo a chi vuoi far entrare.`;

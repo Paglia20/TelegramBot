@@ -349,11 +349,10 @@ class MiniApp:
         if (await Dashboard._json(request)).get("confirm") is not True:
             raise ApiError(400, "manca la conferma")
         try:
-            removed = self.store.clear_history()
+            removed = self.monitor.clear_history()
         except (OSError, sqlite3.Error) as exc:
             log.error("Clear Database non riuscito: %s", exc)
             raise ApiError(500, "non riuscito: controlla lo spazio sul disco")
-        log.info("Clear Database: tolti %d annunci dallo storico", removed)
         return JSONResponse({"ok": True, "removed": removed})
 
     async def _invite(self, request: Request) -> Response:

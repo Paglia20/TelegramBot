@@ -178,6 +178,21 @@ class Monitor:
                          (now - last) // 60, time.strftime("%d/%m %H:%M", time.localtime(floor)))
         return min(floor, now)
 
+    def clear_history(self) -> int:
+        """Clear Database: dimentica gli annunci visti. Quelli recenti arrivano di nuovo, come dopo un lungo stop.
+
+        Senza spostare l'inizio, un bot acceso da settimane rimanderebbe tutto ciò che è ancora online.
+        """
+        removed = self.store.clear_history()
+        if removed:
+            now = time.time()
+            self.catchup_floor = now - config.MAX_CATCHUP_HOURS * 3600
+            for src in self.sources.values():
+                if getattr(src, "catchup_hours", None):
+                    src.catchup_floor = now - src.catchup_hours * 3600
+            log.info("Clear Database: tolti %d annunci dallo storico", removed)
+        return removed
+
     @property
     def in_cycle(self) -> bool:
         return self._running > 0

@@ -559,7 +559,7 @@ def _press(ctx, action: str, value: str, owner: bool):
     if action == "cx":
         if not owner:
             return "Solo il proprietario del bot può svuotare il database.", None
-        return _press_clear(store, value)
+        return _press_clear(monitor, value)
     if action == "ud":
         return "", view_users if owner else None  # la rimozione la fa on_button
     if action == "kd" and value.isdigit():
@@ -620,19 +620,18 @@ def _press(ctx, action: str, value: str, owner: bool):
     return "Pulsante di un vecchio messaggio: ecco il pannello aggiornato.", view_main
 
 
-def _press_clear(store, value: str):
+def _press_clear(monitor, value: str):
     """cx spiega, cx:ok chiede l'ultima conferma, cx:<ora> cancella se la conferma è recente."""
     if not value.isdigit():
         return "", lambda c: view_clear(c, last_step=value == "ok")
     if not 0 <= time.time() - int(value) <= CLEAR_CONFIRM_SECONDS:
         return "Conferma scaduta, ricomincia.", view_clear
     try:
-        removed = store.clear_history()
+        removed = monitor.clear_history()
     except (OSError, sqlite3.Error) as exc:
         log.error("Clear Database non riuscito: %s", exc)
         return "Non riuscito: controlla lo spazio sul disco.", view_more
-    log.info("Clear Database: tolti %d annunci dallo storico", removed)
-    return f"Fatto: tolti {removed} annunci dallo storico.", view_more
+    return f"Fatto: tolti {removed} annunci. I recenti arrivano di nuovo ai prossimi controlli.", view_more
 
 
 async def cmd_not_configured(update: Update, ctx: ContextTypes.DEFAULT_TYPE):

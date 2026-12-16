@@ -254,8 +254,8 @@ def view_clear(ctx, last_step: bool = False):
                                       [BTN("No, torna indietro", callback_data="x")]]))
     text = (f"<b>Clear Database</b>\n\nCancella lo storico: {count} annunci.\n\n"
             "<b>Restano</b>: parole, parole escluse, annunci salvati, persone, frequenze e priorità.\n"
-            "<b>Non ti rimando</b> gli annunci già visti: tengo solo il loro codice. Però per quegli annunci "
-            "non ti avviserò più se il prezzo scende.\n\nPrima faccio una copia di sicurezza sul computer del bot.")
+            f"<b>Arrivano di nuovo</b> gli annunci recenti, anche se li hai già visti: quelli delle ultime "
+            f"{config.MAX_CATCHUP_HOURS} ore dai siti e degli ultimi {config.FORUM_CATCHUP_HOURS // 24} giorni dai forum.\n\nPrima faccio una copia di sicurezza sul computer del bot.")
     return text, InlineKeyboardMarkup([[BTN("Continua", callback_data="cx:ok")], [BTN("Annulla", callback_data="x")]])
 
 

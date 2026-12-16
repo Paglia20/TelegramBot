@@ -98,8 +98,9 @@ CREATE TABLE IF NOT EXISTS api_usage (
 
 # Valore di dup_of per gli annunci fuori dai limiti di prezzo: ricordati, ma mai notificati né mostrati.
 OUT_OF_PRICE = "prezzo"
-# Valore di dup_of per gli annunci svuotati da Clear Database: resta solo il codice, per non rimandarli.
-CLEARED = "svuotato"
+# Annunci che Clear Database può cancellare: non quelli salvati, né quelli che aspettano ancora di essere inviati.
+_CLEARABLE = ("item_key NOT IN (SELECT item_key FROM saved) "
+              "AND item_key NOT IN (SELECT item_key FROM outbox)")
 BACKUPS_KEPT = 3
 
 
@@ -120,6 +121,8 @@ class Storage:
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(seen)")}
         if "image" not in columns:
             self.db.execute("ALTER TABLE seen ADD COLUMN image TEXT")
+        # La prima versione di Clear Database lasciava una riga vuota per ogni annuncio cancellato.
+        self.db.execute("DELETE FROM seen WHERE dup_of='svuotato'")
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(keywords)")}
         for name, kind in (("sources", "TEXT"), ("since", "REAL"), ("price_min", "REAL"), ("price_max", "REAL")):
             if name not in columns:
@@ -355,8 +358,7 @@ class Storage:
 
     def find_item(self, code: str):
         """Annuncio dal codice corto di un pulsante, None se non è più nello storico."""
-        return self.db.execute("SELECT * FROM seen WHERE item_code(item_key)=? AND dup_of IS NOT ?",
-                               (code, CLEARED)).fetchone()
+        return self.db.execute("SELECT * FROM seen WHERE item_code(item_key)=?", (code,)).fetchone()
 
     def is_saved(self, user_id: int, item_key: str) -> bool:
         return self.db.execute("SELECT 1 FROM saved WHERE user_id=? AND item_key=?",
@@ -373,7 +375,7 @@ class Storage:
         return self.db.execute("SELECT COUNT(*) FROM saved WHERE user_id=?", (user_id,)).fetchone()[0]
 
     def seen_count(self) -> int:
-        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ?", (CLEARED,)).fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM seen").fetchone()[0]
 
     # Clear Database.
 
@@ -382,9 +384,7 @@ class Storage:
         return pages * size
 
     def clearable_count(self) -> int:
-        """Annunci che Clear Database cancellerebbe: tutti tranne quelli salvati da qualcuno."""
-        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ? "
-                               "AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED,)).fetchone()[0]
+        return self.db.execute(f"SELECT COUNT(*) FROM seen WHERE {_CLEARABLE}").fetchone()[0]
 
     def backup(self) -> Path:
         """Copia completa del database nella cartella backup, accanto all'originale. Tiene le ultime copie."""
@@ -410,16 +410,15 @@ class Storage:
     def clear_history(self) -> int:
         """Svuota lo storico degli annunci, dopo un backup. Parole, salvati, persone e impostazioni restano.
 
-        Di ogni annuncio resta il codice: cancellandolo del tutto, quelli ancora online sembrerebbero nuovi e
-        arriverebbero di nuovo tutti insieme. Anche i codici spariscono dopo SEEN_RETENTION_DAYS giorni.
-        Se il backup non riesce solleva un errore e non cancella niente.
+        Gli annunci cancellati sono dimenticati del tutto, quindi possono arrivare di nuovo. Si passa sempre da
+        Monitor.clear_history, che decide da quando ripartire. Se il backup non riesce solleva un errore e non cancella niente.
         """
         if not self.clearable_count():
             return 0
         self.backup()
-        removed = self.db.execute(
-            "UPDATE seen SET title='', url='', image=NULL, price=NULL, currency=NULL, keyword='', dup_of=? "
-            "WHERE dup_of IS NOT ? AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED, CLEARED)).rowcount
+        removed = self.db.execute(f"DELETE FROM seen WHERE {_CLEARABLE}").rowcount
+        # Chi resta non deve far scartare come doppione una copia dello stesso annuncio.
+        self.db.execute("UPDATE seen SET fingerprint=''")
         try:
             self.db.execute("VACUUM")  # restituisce lo spazio al disco
         except sqlite3.Error as exc:
@@ -478,7 +477,7 @@ class Storage:
             "SELECT "
             "SUM(CASE WHEN dup_of IS NULL THEN 1 ELSE 0 END) AS notified_total, "
             "SUM(CASE WHEN dup_of IS NULL AND first_seen >= ? THEN 1 ELSE 0 END) AS notified_today, "
-            "SUM(CASE WHEN dup_of IS NOT NULL AND dup_of NOT IN ('prezzo', 'svuotato') AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
+            "SUM(CASE WHEN dup_of IS NOT NULL AND dup_of <> 'prezzo' AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
             "FROM seen",
             (since, since),
         ).fetchone()

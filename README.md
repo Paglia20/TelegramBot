@@ -229,9 +229,9 @@ Tutto sta in un solo file, `data/monitor.db`. È pensato per restare acceso 24 o
 
 | Cancella                                                        | Tiene                                                                                   |
 | --------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Titoli, prezzi, foto e link degli annunci trovati, e i conteggi | Parole ed esclusioni, annunci salvati, persone, frequenze, priorità, notifiche in coda |
+| Tutti gli annunci trovati, i doppioni e i conteggi               | Parole ed esclusioni, annunci salvati, persone, frequenze, priorità, notifiche in coda |
 
-Di ogni annuncio cancellato resta solo un codice, per 45 giorni da quando sparisce dalle ricerche. Serve a non rimandarti come nuovi tutti gli annunci ancora online. Per quegli annunci però non ricevi più l'avviso se il prezzo scende.
+Il bot dimentica gli annunci cancellati, anche quelli che prima scartava come doppioni. Ai controlli successivi ti arrivano quindi di nuovo quelli recenti, se la parola esisteva già quando sono usciti: le ultime 2 ore per i siti (`MAX_CATCHUP_HOURS`), gli ultimi 3 giorni per i forum (`FORUM_CATCHUP_HOURS`). Quelli più vecchi non tornano. Fanno eccezione i pochi annunci di cui il sito non dà la data, che tornano finché sono nei risultati.
 
 Prima di cancellare, il bot copia il database nella cartella `data/backup` e tiene le ultime 3 copie. Se la copia non riesce, non cancella niente. Per tornare indietro ferma il bot e, al posto di `NOME-COPIA`, scrivi il nome del file:
 
