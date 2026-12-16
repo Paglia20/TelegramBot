@@ -40,8 +40,10 @@ class CatawikiSource(KeywordSource):
     def __init__(self, client=None):
         super().__init__(client or make_client(parallel=1), parallel=1)
 
-    async def _search(self, term: str) -> list:
-        data = await self.get(API, {"q": term, "page": "1", "per_page": str(config.CATAWIKI_PAGE_SIZE)})
+    paged = True
+
+    async def _search(self, term: str, page: int = 1) -> list:
+        data = await self.get(API, {"q": term, "page": str(page), "per_page": str(config.CATAWIKI_PAGE_SIZE)})
         lots = data.get("lots") if isinstance(data, dict) else None
         if not isinstance(lots, list):
             raise SourceError("Catawiki: manca 'lots' nella risposta, il formato potrebbe essere cambiato")

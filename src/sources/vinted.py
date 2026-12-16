@@ -59,8 +59,12 @@ class VintedSource(KeywordSource):
     def _forget(self, terms: list):
         self.clock.forget_except(terms)
 
-    async def _search(self, term: str) -> list:
-        html = await self.get(f"{BASE}/catalog", {"search_text": term, "order": "newest_first"}, as_json=False)
+    paged = True
+    dated = False
+
+    async def _search(self, term: str, page: int = 1) -> list:
+        html = await self.get(f"{BASE}/catalog", {"search_text": term, "order": "newest_first",
+                                                        **({"page": str(page)} if page > 1 else {})}, as_json=False)
         text = next_stream(html)
         m = _LIST.search(text)
         entries = json_after(text[m.start():], m.group(0)) if m else None
@@ -68,7 +72,10 @@ class VintedSource(KeywordSource):
             raise SourceError("Vinted.it: manca l'elenco annunci nella pagina, formato cambiato o accesso bloccato")
         # Nell'elenco possono esserci riquadri che non sono annunci (banner): li saltiamo.
         items = [e["productItem"] for e in entries if isinstance(e, dict) and isinstance(e.get("productItem"), dict)]
-        stamps = self.clock.stamp(term, [i.get("id") for i in items if i.get("id")])
+        ids = [i.get("id") for i in items if i.get("id")]
+        if page > 1:
+            self.clock.stamp_old(term, ids)
+        stamps = self.clock.stamp(term, ids)
         listings = [x for x in (to_listing(i, stamps) for i in items) if x]
         require_readable(self.name, len(entries), listings)
         return listings

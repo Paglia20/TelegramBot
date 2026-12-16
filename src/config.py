@@ -3,7 +3,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent  # la cartella del progetto, sopra src/
+DATA_DIR = BASE_DIR / "data"  # database, copie di sicurezza e log: mai su GitHub
 load_dotenv(BASE_DIR / ".env")
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
@@ -12,7 +13,7 @@ EBAY_CLIENT_ID = os.getenv("EBAY_CLIENT_ID", "").strip()
 EBAY_CLIENT_SECRET = os.getenv("EBAY_CLIENT_SECRET", "").strip()
 EBAY_ENV = os.getenv("EBAY_ENV", "production").strip().lower()
 EBAY_SANDBOX = EBAY_ENV == "sandbox"
-DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / ("monitor-sandbox.db" if EBAY_SANDBOX else "monitor.db"))))
+DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / ("monitor-sandbox.db" if EBAY_SANDBOX else "monitor.db"))))
 
 EBAY_MARKETS = {
     "EBAY_IT": {"name": "eBay Italia", "country": "IT"},
@@ -181,7 +182,7 @@ SOURCE_PRIORITY = [
 # Siti chiesti ma che rifiutano il monitor (vedi docs/Tabella-Fonti.md): il pannello li nomina e basta.
 UNAVAILABLE_SOURCES = ["Wallapop", "Leboncoin", "OLX", "Milanuncios"]
 
-LOG_FILE = BASE_DIR / "logs" / "monitor.log"
+LOG_FILE = DATA_DIR / "logs" / "monitor.log"
 LOG_FILE_MAX_BYTES = 2_000_000
 LOG_FILE_BACKUPS = 5
 
@@ -228,7 +229,7 @@ EURO_RATES = {
 
 MAX_PHOTOS = 4
 MAX_NOTIFICATIONS_PER_CYCLE = None
-MAX_BACKLOG = 300
+MAX_BACKLOG = 3000
 
 DASHBOARD_ENABLED = True
 DASHBOARD_PUBLIC_URL = os.getenv("DASHBOARD_PUBLIC_URL", "").strip().rstrip("/")
@@ -252,6 +253,16 @@ NOTIFY_OLD_LISTINGS = False
 MAX_CATCHUP_HOURS = 2
 # I forum sono lenti (pochi annunci al giorno): con 2 ore si perderebbe quasi tutto ciò che esce a bot spento.
 FORUM_CATCHUP_HOURS = 72
+# Finestra di recupero scelta dall'utente per una fonte: arrivano tutti gli annunci di quel periodo non ancora
+# ricevuti, anche per le parole appena aggiunte. Secondi, 0 = senza limite. Senza scelta valgono le due righe sopra.
+WINDOWS = [7200, 6 * 3600, 86400, 3 * 86400, 7 * 86400, 30 * 86400, 365 * 86400, 0]
+WINDOW_SAFE_SECONDS = 3 * 86400   # oltre questo valore le schermate avvisano: solo per prova
+# Per arrivare più indietro della prima pagina se ne leggono altre, una per giro, con questo limite per parola.
+WINDOW_MAX_PAGES = 10
+EBAY_WINDOW_MAX_PAGES = 3         # da 200 annunci l'una, per ogni mercato
+WINDOW_SOURCES_PER_CYCLE = 3      # mercati dello stesso gruppo che leggono pagine vecchie nello stesso giro
+WINDOW_MAX_WAITING = 100          # con più annunci vecchi in attesa non si leggono altre pagine
+WINDOW_SEND_PER_CYCLE = 10        # annunci vecchi inviati per volta: quelli appena usciti passano davanti
 
 # Fuso orario per le date mostrate nelle notifiche.
 DISPLAY_TIMEZONE = "Europe/Rome"

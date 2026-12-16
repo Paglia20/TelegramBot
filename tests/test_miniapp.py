@@ -263,6 +263,17 @@ class CommandsTest(MiniAppCase):
         self.assertEqual(res.status_code, 200, res.text)
         return sorted(r["title"] for r in res.json()["listings"])
 
+    def test_window(self):
+        c = self.login()
+        unit = c.get("/api/status").json()["units"][0]
+        self.assertEqual((unit["window"], unit["window_default"]), (None, 7200))
+        for seconds, code in ((0, 200), (3600, 400), ("7200", 400), (True, 400), (None, 200), (2592000, 200)):
+            self.assertEqual(c.post("/api/windows/subito", json={"seconds": seconds}, headers=JSON).status_code, code, seconds)
+        self.assertEqual(c.post("/api/windows/subito", json={}, headers=JSON).status_code, 400)
+        self.assertEqual(c.post("/api/windows/boh", json={"seconds": 0}, headers=JSON).status_code, 404)
+        self.assertEqual(self.store.windows, {"subito": 2592000})
+        self.assertEqual(c.get("/api/status").json()["windows"]["high"], ["Subito.it"])
+
     def test_listing_filters(self):
         self.add_ads()
         c = self.login()
@@ -386,7 +397,7 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
 
 class OutsideCheckTest(MiniAppCase):
     def test_check_script(self):
-        import check_miniapp
+        from scripts import check_miniapp
         self.assertTrue(all(ok for ok, _ in check_miniapp.check(self.client())))
         mac = TestClient(self.miniapp.dashboard.app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 1))
         self.assertFalse(all(ok for ok, _ in check_miniapp.check(mac)))

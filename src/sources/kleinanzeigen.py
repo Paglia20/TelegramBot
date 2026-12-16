@@ -38,9 +38,10 @@ _PRICE = re.compile(r"(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2}))?\s*€")
 _PLACE = re.compile(r"\b\d{5}\s+[^\n|]+")
 
 
-def search_url(term: str) -> str:
+def search_url(term: str, page: int = 1) -> str:
     slug = "-".join(term.lower().split())
-    return f"{BASE}/s-sortierung:neueste/{quote(slug, safe='-')}/k0"
+    seite = f"seite:{page}/" if page > 1 else ""
+    return f"{BASE}/s-sortierung:neueste/{seite}{quote(slug, safe='-')}/k0"
 
 
 def parse_date(text: str, now: Optional[datetime] = None) -> Optional[datetime]:
@@ -125,8 +126,10 @@ class KleinanzeigenSource(KeywordSource):
         super().__init__(client or make_client(
             accept="text/html,application/xhtml+xml", language="de-DE,de;q=0.9,en;q=0.5", parallel=1), parallel=1)
 
-    async def _search(self, term: str) -> list:
-        html = await self.get(search_url(term), as_json=False)
+    paged = True
+
+    async def _search(self, term: str, page: int = 1) -> list:
+        html = await self.get(search_url(term, page), as_json=False)
         if "<html" not in html[:2000].lower():
             raise SourceError("Kleinanzeigen.de: la risposta non è una pagina HTML")
         count, listings = parse_page(html)

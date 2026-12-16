@@ -21,7 +21,7 @@ from telegram_panel import (BTN, CLEAR_CONFIRM_SECONDS, _fmt_seconds, _monitor, 
                             view_keywords, view_main,
                             view_members, view_more, view_move, view_priority, view_priority_reset, view_recent, view_saved,
                             view_sources,
-                            view_status, view_timer, view_users)
+                            view_status, view_timer, view_users, view_window, view_window_confirm, window_line)
 
 log = logging.getLogger(__name__)
 
@@ -559,7 +559,7 @@ def _press(ctx, action: str, value: str, owner: bool):
     if action == "cx":
         if not owner:
             return "Solo il proprietario del bot può svuotare il database.", None
-        return _press_clear(store, value)
+        return _press_clear(monitor, value)
     if action == "ud":
         return "", view_users if owner else None  # la rimozione la fa on_button
     if action == "kd" and value.isdigit():
@@ -607,6 +607,15 @@ def _press(ctx, action: str, value: str, owner: bool):
         seconds, _, gid = value.partition(":")
         if gid in monitor.groups() and seconds.isdigit():
             return _set_frequency(ctx, seconds, gid), lambda c: view_group(c, gid)
+    if action == "wi" and value in monitor.units():
+        return "", lambda c: view_window(c, value)
+    if action in ("ws", "wc"):
+        seconds, _, unit = value.partition(":")
+        if unit in monitor.units() and (seconds == "d" or (seconds.isdigit() and int(seconds) in config.WINDOWS)):
+            if action == "wc":
+                return "", lambda c: view_window_confirm(c, int(seconds), unit)
+            monitor.set_window(unit, None if seconds == "d" else int(seconds))
+            return f"{unit_name(unit)}: recupero {window_line(monitor, unit)}.", lambda c: view_window(c, unit)
     if value in monitor.groups():
         if action in GROUP_SCREENS:
             return "", lambda c: GROUP_SCREENS[action](c, value)
@@ -620,19 +629,18 @@ def _press(ctx, action: str, value: str, owner: bool):
     return "Pulsante di un vecchio messaggio: ecco il pannello aggiornato.", view_main
 
 
-def _press_clear(store, value: str):
+def _press_clear(monitor, value: str):
     """cx spiega, cx:ok chiede l'ultima conferma, cx:<ora> cancella se la conferma è recente."""
     if not value.isdigit():
         return "", lambda c: view_clear(c, last_step=value == "ok")
     if not 0 <= time.time() - int(value) <= CLEAR_CONFIRM_SECONDS:
         return "Conferma scaduta, ricomincia.", view_clear
     try:
-        removed = store.clear_history()
+        removed = monitor.clear_history()
     except (OSError, sqlite3.Error) as exc:
         log.error("Clear Database non riuscito: %s", exc)
         return "Non riuscito: controlla lo spazio sul disco.", view_more
-    log.info("Clear Database: tolti %d annunci dallo storico", removed)
-    return f"Fatto: tolti {removed} annunci dallo storico.", view_more
+    return f"Fatto: tolti {removed} annunci. I recenti arrivano di nuovo ai prossimi controlli.", view_more
 
 
 async def cmd_not_configured(update: Update, ctx: ContextTypes.DEFAULT_TYPE):

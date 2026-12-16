@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS seen (
     last_seen REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_seen_fp ON seen(fingerprint, first_seen);
+-- Tutte le parole con cui un annuncio corrisponde. seen.keyword è solo quella che lo ha fatto trovare.
+CREATE TABLE IF NOT EXISTS seen_words (
+    item_key TEXT NOT NULL,
+    keyword TEXT NOT NULL,
+    PRIMARY KEY (item_key, keyword)
+);
+CREATE INDEX IF NOT EXISTS idx_seen_words ON seen_words(keyword);
+CREATE TRIGGER IF NOT EXISTS seen_words_gone AFTER DELETE ON seen
+BEGIN DELETE FROM seen_words WHERE item_key = old.item_key; END;
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     created_at REAL NOT NULL,
@@ -98,8 +107,11 @@ CREATE TABLE IF NOT EXISTS api_usage (
 
 # Valore di dup_of per gli annunci fuori dai limiti di prezzo: ricordati, ma mai notificati né mostrati.
 OUT_OF_PRICE = "prezzo"
-# Valore di dup_of per gli annunci svuotati da Clear Database: resta solo il codice, per non rimandarli.
-CLEARED = "svuotato"
+# Le parole di un annuncio in una riga sola. {} è il nome della tabella esterna.
+WORDS_OF = "(SELECT group_concat(w.keyword, ', ') FROM seen_words w WHERE w.item_key = {}.item_key)"
+# Annunci che Clear Database può cancellare: non quelli salvati, né quelli che aspettano ancora di essere inviati.
+_CLEARABLE = ("item_key NOT IN (SELECT item_key FROM saved) "
+              "AND item_key NOT IN (SELECT item_key FROM outbox)")
 BACKUPS_KEPT = 3
 
 
@@ -120,6 +132,9 @@ class Storage:
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(seen)")}
         if "image" not in columns:
             self.db.execute("ALTER TABLE seen ADD COLUMN image TEXT")
+        # La prima versione di Clear Database lasciava una riga vuota per ogni annuncio cancellato.
+        self.db.execute("DELETE FROM seen WHERE dup_of='svuotato'")
+        self.db.execute("INSERT OR IGNORE INTO seen_words SELECT item_key, keyword FROM seen")
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(keywords)")}
         for name, kind in (("sources", "TEXT"), ("since", "REAL"), ("price_min", "REAL"), ("price_max", "REAL")):
             if name not in columns:
@@ -162,6 +177,24 @@ class Storage:
     def group_interval(self, group: str) -> Optional[int]:
         """Frequenza scelta dall'utente per un gruppo di fonti, None se non l'ha cambiata."""
         return self._get("group_intervals", {}).get(group)
+
+    @property
+    def windows(self) -> dict:
+        """Fonte -> finestra di recupero in secondi (0 = senza limite). Chi manca usa quella predefinita."""
+        return self._get("windows", {})
+
+    def set_window(self, unit: str, seconds: Optional[int]):
+        windows = {u: s for u, s in self.windows.items() if u != unit}
+        self._set("windows", windows if seconds is None else {**windows, unit: int(seconds)})
+
+    @property
+    def window_done(self) -> list:
+        """Ricerche ("fonte|parola") di cui sono già state lette le pagine vecchie."""
+        return self._get("window_done", [])
+
+    @window_done.setter
+    def window_done(self, keys: list):
+        self._set("window_done", list(keys))
 
     def group_memory(self, group: str) -> list:
         """Fonti che erano accese quando il gruppo è stato spento tutto insieme."""
@@ -319,7 +352,8 @@ class Storage:
             (fp, since, OUT_OF_PRICE)).fetchone()
         return row["item_key"] if row else None
 
-    def insert_seen(self, listing: Listing, fp: str, keyword: str, dup_of: Optional[str] = None):
+    def insert_seen(self, listing: Listing, fp: str, keyword: str, dup_of: Optional[str] = None,
+                    words: Optional[list] = None):
         now = time.time()
         self.db.execute(
             "INSERT OR IGNORE INTO seen(item_key, fingerprint, source, origin, markets, title, price, "
@@ -330,6 +364,18 @@ class Storage:
                 listing.images[0] if listing.images else None,
             ),
         )
+        self.add_words(listing.item_key, [keyword, *(words or [])])
+
+    def add_words(self, item_key: str, words: list):
+        """Associa un annuncio già visto ad altre parole, oltre a quelle che ha già."""
+        self.db.executemany("INSERT OR IGNORE INTO seen_words(item_key, keyword) "
+                            "SELECT item_key, ? FROM seen WHERE item_key=?", [(word, item_key) for word in words])
+
+    def seen_listings(self) -> list:
+        """Gli annunci dello storico, con quello che serve per confrontarli con le parole."""
+        rows = self.db.execute("SELECT item_key, source, title, url, price, currency FROM seen").fetchall()
+        return [Listing(r["source"], r["source"], r["item_key"], r["title"], r["url"], price=r["price"],
+                        currency=r["currency"]) for r in rows]
 
     def touch_seen(self, row, listing: Listing, new_price: Optional[float] = None):
         markets = set(row["markets"].split(","))
@@ -355,8 +401,7 @@ class Storage:
 
     def find_item(self, code: str):
         """Annuncio dal codice corto di un pulsante, None se non è più nello storico."""
-        return self.db.execute("SELECT * FROM seen WHERE item_code(item_key)=? AND dup_of IS NOT ?",
-                               (code, CLEARED)).fetchone()
+        return self.db.execute("SELECT * FROM seen WHERE item_code(item_key)=?", (code,)).fetchone()
 
     def is_saved(self, user_id: int, item_key: str) -> bool:
         return self.db.execute("SELECT 1 FROM saved WHERE user_id=? AND item_key=?",
@@ -373,7 +418,7 @@ class Storage:
         return self.db.execute("SELECT COUNT(*) FROM saved WHERE user_id=?", (user_id,)).fetchone()[0]
 
     def seen_count(self) -> int:
-        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ?", (CLEARED,)).fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM seen").fetchone()[0]
 
     # Clear Database.
 
@@ -382,9 +427,7 @@ class Storage:
         return pages * size
 
     def clearable_count(self) -> int:
-        """Annunci che Clear Database cancellerebbe: tutti tranne quelli salvati da qualcuno."""
-        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ? "
-                               "AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED,)).fetchone()[0]
+        return self.db.execute(f"SELECT COUNT(*) FROM seen WHERE {_CLEARABLE}").fetchone()[0]
 
     def backup(self) -> Path:
         """Copia completa del database nella cartella backup, accanto all'originale. Tiene le ultime copie."""
@@ -410,16 +453,15 @@ class Storage:
     def clear_history(self) -> int:
         """Svuota lo storico degli annunci, dopo un backup. Parole, salvati, persone e impostazioni restano.
 
-        Di ogni annuncio resta il codice: cancellandolo del tutto, quelli ancora online sembrerebbero nuovi e
-        arriverebbero di nuovo tutti insieme. Anche i codici spariscono dopo SEEN_RETENTION_DAYS giorni.
-        Se il backup non riesce solleva un errore e non cancella niente.
+        Gli annunci cancellati sono dimenticati del tutto, quindi possono arrivare di nuovo. Si passa sempre da
+        Monitor.clear_history, che decide da quando ripartire. Se il backup non riesce solleva un errore e non cancella niente.
         """
         if not self.clearable_count():
             return 0
         self.backup()
-        removed = self.db.execute(
-            "UPDATE seen SET title='', url='', image=NULL, price=NULL, currency=NULL, keyword='', dup_of=? "
-            "WHERE dup_of IS NOT ? AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED, CLEARED)).rowcount
+        removed = self.db.execute(f"DELETE FROM seen WHERE {_CLEARABLE}").rowcount
+        # Chi resta non deve far scartare come doppione una copia dello stesso annuncio.
+        self.db.execute("UPDATE seen SET fingerprint=''")
         try:
             self.db.execute("VACUUM")  # restituisce lo spazio al disco
         except sqlite3.Error as exc:
@@ -428,7 +470,8 @@ class Storage:
 
     def recent_notified(self, limit: int = 20) -> list:
         rows = self.db.execute(
-            "SELECT title, price, currency, url, source, origin, keyword, first_seen, image FROM seen "
+            "SELECT title, price, currency, url, source, origin, first_seen, image, "
+            f"{WORDS_OF.format('seen')} AS keyword FROM seen "
             "WHERE dup_of IS NULL ORDER BY first_seen DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -446,7 +489,7 @@ class Storage:
         euro_args = [x for pair in rates for x in pair]
         where, args = (["saved_at IS NOT NULL"] if only_saved else ["dup_of IS NULL"]), []
         if keyword is not None:
-            where.append("keyword = ?")
+            where.append("item_key IN (SELECT item_key FROM seen_words WHERE keyword = ?)")
             args.append(keyword)
         if sources is not None:
             where.append(f"source IN ({','.join('?' * len(sources))})")
@@ -458,27 +501,26 @@ class Storage:
             where.append("euro <= ?")
             args.append(price_max)
         query = (f"FROM (SELECT seen.*, saved_at, {euro} AS euro FROM seen LEFT JOIN saved "
-                 f"ON saved.item_key = seen.item_key AND user_id = ?) WHERE {' AND '.join(where)}")
+                 f"ON saved.item_key = seen.item_key AND user_id = ?) AS ads WHERE {' AND '.join(where)}")
         args = [*euro_args, user_id, *args]
         total = self.db.execute(f"SELECT COUNT(*) {query}", args).fetchone()[0]
         rows = self.db.execute(
-            "SELECT item_code(item_key) AS code, title, price, currency, euro, url, source, keyword, first_seen, "
-            f"image, saved_at IS NOT NULL AS saved {query} "
+            "SELECT item_code(item_key) AS code, title, price, currency, euro, url, source, first_seen, "
+            f"{WORDS_OF.format('ads')} AS keyword, image, saved_at IS NOT NULL AS saved {query} "
             f"ORDER BY {'saved_at' if only_saved else 'first_seen'} DESC LIMIT ?", [*args, limit]).fetchall()
         return total, [dict(r) for r in rows]
 
     def notified_filters(self) -> tuple:
         """(parole, fonti) che hanno almeno un annuncio nello storico."""
-        def values(column):
-            return [r[0] for r in self.db.execute(f"SELECT DISTINCT {column} FROM seen WHERE dup_of IS NULL")]
-        return values("keyword"), values("source")
+        sources = self.db.execute("SELECT DISTINCT source FROM seen WHERE dup_of IS NULL")
+        return list(self.keyword_counts()), [r["source"] for r in sources]
 
     def notification_stats(self, since: float) -> dict:
         row = self.db.execute(
             "SELECT "
             "SUM(CASE WHEN dup_of IS NULL THEN 1 ELSE 0 END) AS notified_total, "
             "SUM(CASE WHEN dup_of IS NULL AND first_seen >= ? THEN 1 ELSE 0 END) AS notified_today, "
-            "SUM(CASE WHEN dup_of IS NOT NULL AND dup_of NOT IN ('prezzo', 'svuotato') AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
+            "SUM(CASE WHEN dup_of IS NOT NULL AND dup_of <> 'prezzo' AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
             "FROM seen",
             (since, since),
         ).fetchone()
@@ -486,7 +528,8 @@ class Storage:
 
     def keyword_counts(self) -> dict:
         rows = self.db.execute(
-            "SELECT keyword, COUNT(*) AS n FROM seen WHERE dup_of IS NULL GROUP BY keyword"
+            "SELECT seen_words.keyword, COUNT(*) AS n FROM seen_words JOIN seen USING(item_key) "
+            "WHERE dup_of IS NULL GROUP BY seen_words.keyword"
         ).fetchall()
         return {r["keyword"]: r["n"] for r in rows}
 

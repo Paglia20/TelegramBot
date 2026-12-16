@@ -60,8 +60,10 @@ class WillhabenSource(KeywordSource):
         super().__init__(client or make_client(
             accept="text/html,application/xhtml+xml", language="de-AT,de;q=0.9,en;q=0.5", parallel=1), parallel=1)
 
-    async def _search(self, term: str) -> list:
-        html = await self.get(SEARCH, {"keyword": term, "sort": "1"}, as_json=False)
+    paged = True
+
+    async def _search(self, term: str, page: int = 1) -> list:
+        html = await self.get(SEARCH, {"keyword": term, "sort": "1", **({"page": str(page)} if page > 1 else {})}, as_json=False)
         try:
             ads = next_data(html)["props"]["pageProps"]["searchResult"]["advertSummaryList"]["advertSummary"]
         except (KeyError, TypeError):

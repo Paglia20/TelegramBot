@@ -1,4 +1,5 @@
 import html
+import asyncio
 import logging
 from typing import Callable, Optional
 
@@ -78,16 +79,14 @@ class Notifier:
 
     async def _download_photos(self, urls: list) -> list:
         """Scarica le foto per caricarle su Telegram, quando Telegram non riesce a prenderle da solo."""
-        photos = []
-        for url in urls:
+        async def one(url):
             try:
                 resp = await self.http.get(url, headers={"Accept": "image/jpeg,image/png;q=0.9,*/*;q=0.5"})
             except Exception as exc:
                 log.warning("Foto non scaricata (%s): %s", url, exc)
-                continue
-            if resp.status_code == 200 and 0 < len(resp.content) <= config.MAX_PHOTO_BYTES:
-                photos.append(resp.content)
-        return photos
+                return None
+            return resp.content if resp.status_code == 200 and 0 < len(resp.content) <= config.MAX_PHOTO_BYTES else None
+        return [photo for photo in await asyncio.gather(*map(one, urls)) if photo]
 
     async def send_listing(self, item: Listing, keyword: str, old_price: Optional[float] = None) -> bool:
         text = format_listing(item, keyword, old_price)

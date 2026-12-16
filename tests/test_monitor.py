@@ -314,6 +314,45 @@ class CycleTest(unittest.IsolatedAsyncioTestCase):
             await task
 
 
+class ManyWordsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_one_listing_under_all_its_words(self):
+        with patch_config():
+            store, notifier = temp_storage(), FakeNotifier()
+            add_old_keyword(store, "Ferrari")
+            add_old_keyword(store, "Ferrari 348")
+            source = FakeSource("EBAY_IT", [make_listing("1", "Ferrari 348 TB rossa")])
+            monitor = Monitor(store, notifier, {"EBAY_IT": source})
+            await monitor.run_cycle()
+            self.assertEqual([x[1] for x in notifier.sent], ["Ferrari 348, Ferrari"])  # un avviso solo
+            self.assertEqual(store.keyword_counts(), {"Ferrari": 1, "Ferrari 348": 1})
+
+            # Una parola aggiunta dopo vale anche per gli annunci già visti, senza un altro avviso.
+            store.add_keyword("rossa")
+            store.add_keyword("blu")
+            monitor.link_words()
+            self.assertEqual(store.search_notified("rossa")[0], 1)
+            self.assertEqual(store.search_notified("blu")[0], 0)
+            await monitor.run_cycle()
+            self.assertEqual(len(notifier.sent), 1)
+            self.assertEqual(store.search_notified()[0], 1)  # senza filtro compare una volta sola
+
+            store.prune_seen(-1)
+            self.assertEqual(store.db.execute("SELECT COUNT(*) FROM seen_words").fetchone()[0], 0)
+
+    async def test_price_limit_of_the_new_word_counts(self):
+        with patch_config():
+            store = temp_storage()
+            store.insert_seen(make_listing("1", "Ferrari 348 TB", price=97000), "fp", "ferrari")
+            store.add_keyword("348")
+            store.set_keyword_prices(store.keywords()[0].id, None, 50000)
+            monitor = Monitor(store, FakeNotifier(), {})
+            monitor.link_words()
+            self.assertEqual(store.search_notified("348")[0], 0)
+            store.set_keyword_prices(store.keywords()[0].id, None, 100000)
+            monitor.link_words()
+            self.assertEqual(store.search_notified("348")[0], 1)
+
+
 class PauseAndStopTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.patcher = patch_config()

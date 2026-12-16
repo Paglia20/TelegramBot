@@ -1,11 +1,11 @@
-"""Clear Database: cosa si cancella, cosa resta, e nessuna valanga di notifiche dopo."""
+"""Clear Database: cosa si cancella, cosa resta, e quali annunci tornano dopo."""
 import sqlite3
 import time
 import unittest
 
 import config
 from monitor import Monitor
-from storage import BACKUPS_KEPT, item_code
+from storage import BACKUPS_KEPT, Storage, item_code
 from tests.helpers import FakeNotifier, FakeSource, add_old_keyword, make_listing, patch_config, temp_storage
 
 
@@ -25,16 +25,43 @@ class ClearTest(unittest.IsolatedAsyncioTestCase):
         await self.monitor.run_cycle()
         return [item.item_key for item, _, _ in self.notifier.sent[before:]]
 
-    async def test_old_listings_do_not_come_back(self):
-        ads = [make_listing(str(i), seller=f"v{i}") for i in range(3)] + [make_listing("nd", seller="x")]
-        ads[-1].created_at = None  # alcuni siti non danno la data
-        self.assertEqual(len(await self.cycle(*ads)), 4)
-        self.assertEqual(self.store.clear_history(), 4)
-        self.assertEqual(await self.cycle(*ads), [])
-        ads[0].price = 10  # nemmeno un ribasso: del vecchio prezzo non resta traccia
-        relisted = make_listing("copia", seller="v1")
-        self.assertEqual(await self.cycle(*ads, relisted, make_listing("nuovo", seller="y")), ["ebay:nuovo"])
-        self.assertEqual(self.store.seen_count(), 2)
+    async def test_recent_listings_come_back_but_old_ones_do_not(self):
+        self.monitor.catchup_floor = time.time() - 30 * 86400  # bot acceso da un mese
+        self.store.db.execute("UPDATE keywords SET created_at=?", (time.time() - 40 * 86400,))
+        recent = make_listing("recente", seller="a", minutes_ago=60)
+        old = make_listing("vecchio", seller="b", minutes_ago=5 * 24 * 60)
+        self.assertEqual(sorted(await self.cycle(recent, old)), ["ebay:recente", "ebay:vecchio"])
+        self.assertEqual(await self.cycle(recent, old), [])
+        self.assertEqual(self.monitor.clear_history(), 2)
+        self.assertEqual(await self.cycle(recent, old), ["ebay:recente"])
+        self.assertEqual(await self.cycle(recent, old), [])
+
+    async def test_duplicates_can_come_back(self):
+        first, copy = make_listing("1", seller="a"), make_listing("2", seller="a")
+        self.assertEqual(await self.cycle(first), ["ebay:1"])
+        self.assertEqual(await self.cycle(first, copy), [])
+        self.store.set_saved(42, "ebay:1", True)
+        self.assertEqual(self.monitor.clear_history(), 1)
+        self.assertEqual(await self.cycle(first, copy), ["ebay:2"])  # il salvato resta visto, la copia torna
+
+    async def test_forums_go_back_further(self):
+        self.source.catchup_hours, self.source.catchup_floor = 72, time.time() - 600
+        await self.cycle(make_listing("1"))
+        self.monitor.clear_history()
+        self.assertAlmostEqual(self.source.catchup_floor, time.time() - 72 * 3600, delta=5)
+        self.assertAlmostEqual(self.monitor.catchup_floor, time.time() - config.MAX_CATCHUP_HOURS * 3600, delta=5)
+
+    async def test_listing_waiting_for_telegram_is_not_sent_twice(self):
+        waiting = make_listing("1")
+        self.store.insert_seen(waiting, "fp", "rtx 4090")
+        self.store.outbox_add("new", waiting, "rtx 4090", delay=0)
+        self.assertEqual(self.monitor.clear_history(), 0)
+        self.assertEqual(await self.cycle(waiting), ["ebay:1"])
+
+    async def test_rows_left_by_the_first_version_are_removed(self):
+        await self.cycle(make_listing("1"))
+        self.store.db.execute("UPDATE seen SET dup_of='svuotato'")
+        self.assertEqual(Storage(self.store.path).seen_count(), 0)
 
     async def test_what_is_kept(self):
         await self.cycle(make_listing("1", seller="a"), make_listing("2", seller="b"))
@@ -48,10 +75,8 @@ class ClearTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.store.excludes()), 1)
         self.assertTrue(self.store.is_user(99))
         self.assertEqual(self.store.group_interval("subito"), 300)
-        row = self.store.get_seen("ebay:2")
-        self.assertEqual((row["title"], row["url"], row["price"], row["image"]), ("", "", None, None))
+        self.assertIsNone(self.store.get_seen("ebay:2"))
         self.assertIsNone(self.store.find_item(item_code("ebay:2")))
-        self.store.now_notified("ebay:2", "rtx 4090")
         self.assertEqual(self.store.search_notified()[0], 1)
         stats = self.store.notification_stats(0)
         self.assertEqual((stats["notified_total"], stats["duplicates_today"]), (1, 0))
@@ -70,10 +95,3 @@ class ClearTest(unittest.IsolatedAsyncioTestCase):
         titles = [t for (t,) in db.execute("SELECT title FROM seen WHERE dup_of IS NULL")]
         db.close()
         self.assertEqual(titles, [f"RTX 4090 numero {BACKUPS_KEPT + 1}"])
-
-    async def test_codes_disappear_too_after_the_retention(self):
-        await self.cycle(make_listing("1"))
-        self.store.clear_history()
-        self.store.db.execute("UPDATE seen SET last_seen=?", (time.time() - (config.SEEN_RETENTION_DAYS + 1) * 86400,))
-        self.store.prune_seen(config.SEEN_RETENTION_DAYS)
-        self.assertIsNone(self.store.get_seen("ebay:1"))

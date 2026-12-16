@@ -6,6 +6,12 @@ monitor*.db
 monitor*.db-wal
 monitor*.db-shm
 
+# dati personali del bot: database, copie di sicurezza, log
+data/
+
+# documentazione personale, resta solo sul computer
+docs/
+
 # log del monitor
 logs/
 .DS_Store
