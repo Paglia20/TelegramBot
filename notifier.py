@@ -8,6 +8,7 @@ from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, Tele
 
 import config
 from models import Listing
+from storage import item_code
 
 log = logging.getLogger(__name__)
 
@@ -29,27 +30,44 @@ def published_text(item: Listing) -> str:
     return local.strftime("%d/%m/%Y %H:%M")
 
 
+def shorten(text: str) -> str:
+    """Testo su una riga, tagliato a una parola intera."""
+    text = " ".join(text.split())
+    limit = config.FORUM_EXCERPT_CHARS
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "..."
+
+
 def format_listing(item: Listing, keyword: str, old_price: Optional[float] = None) -> str:
     e = html.escape
     site = item.source_name
     if item.origin and item.origin != item.source:
         site += f" (pubblicato su {item.origin_name})"
-    header = "Prezzo ribassato" if old_price is not None else "Nuovo annuncio trovato"
+    header = "Prezzo ribassato" if old_price is not None else item.header or "Nuovo annuncio trovato"
     price = e(item.price_text)
     if old_price is not None:
         old = Listing(source="", source_name="", item_key="", title="", url="", price=old_price,
                       currency=item.currency).price_text
         price = f"{price} (prima {e(old)})"
     return (
-        f"<b>{header}</b>\n\n"
+        f"<b>{e(header)}</b>\n\n"
         f"Categoria: {e(keyword)}\n"
         f"Titolo: {e(item.title)}\n"
         f"Prezzo: {price}\n"
         f"Sito: {e(site)}\n"
         + (f"Luogo: {e(item.location)}\n" if item.location else "")
         + (f"Pubblicato: {published_text(item)}\n" if published_text(item) else "")
+        + (f"Testo: {e(shorten(item.excerpt))}\n" if item.excerpt else "")
         + f"Link: {e(item.url)}"
     )
+
+
+def listing_keyboard(code: str, url: str, saved: bool = False) -> InlineKeyboardMarkup:
+    """Pulsanti sotto una notifica. code: codice corto dell'annuncio (storage.item_code)."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("Apri annuncio", url=url)],
+        [InlineKeyboardButton("\u2B50 Salvato" if saved else "Salva", callback_data=f"sv:{code}"),
+         InlineKeyboardButton("Escludi parola", callback_data=f"xw:{code}")],
+    ])
 
 
 class Notifier:
@@ -80,12 +98,13 @@ class Notifier:
         return any(results)
 
     async def _send_listing_to(self, chat_id: int, item: Listing, text: str, photos: list) -> bool:
-        button = InlineKeyboardMarkup([[InlineKeyboardButton("Apri annuncio", url=item.url)]])
+        button = listing_keyboard(item_code(item.item_key), item.url)
         if len(photos) > 1:
             try:
                 media = [InputMediaPhoto(url) for url in photos]
                 media[0] = InputMediaPhoto(photos[0], caption=text, parse_mode=ParseMode.HTML)
                 await self.bot.send_media_group(chat_id, media)
+                await self._send_buttons(chat_id, item, button)
                 return True
             except BadRequest as exc:
                 log.warning("Album rifiutato da Telegram (%s), provo con la sola prima foto", exc)
@@ -120,6 +139,17 @@ class Notifier:
         except TelegramError as exc:
             log.error("Invio notifica a %s fallito: %s", chat_id, exc)
             return False
+
+    async def _send_buttons(self, chat_id: int, item: Listing, button: InlineKeyboardMarkup):
+        """Telegram non permette pulsanti sotto un album: vanno in un messaggio a parte, senza suono.
+
+        Se non parte, l'annuncio è comunque arrivato: non va rimandato.
+        """
+        try:
+            await self.bot.send_message(chat_id, f"\u2B06 {item.title[:100]}", reply_markup=button,
+                                        disable_notification=True)
+        except TelegramError as exc:
+            log.warning("Pulsanti dell'album non inviati: %s", exc)
 
     async def alert(self, text: str):
         for chat_id in self.recipients():

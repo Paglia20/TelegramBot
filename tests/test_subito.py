@@ -225,6 +225,10 @@ class MonitorWithSubitoTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ebay.calls, 1)
 
 
+NOT_EBAY = ["subito", "marktplaats", "2dehands", "kleinanzeigen", "gumtree_uk", "willhaben", "ricardo", "catawiki",
+            "vinted", "bazos", "aukro", "sbazar", "ferrarichat", "ferrarista", "ferrarichat_ads"]
+
+
 class GroupsTest(unittest.TestCase):
     def test_every_ebay_market_has_a_group(self):
         from sources.registry import ebay_group_of
@@ -238,15 +242,15 @@ class GroupsTest(unittest.TestCase):
         from sources.registry import build_sources
         with patch_config(EBAY_CLIENT_ID="", EBAY_CLIENT_SECRET=""):
             built = build_sources(httpx.AsyncClient())
-        self.assertEqual(list(built.sources), ["subito", "marktplaats", "2dehands", "kleinanzeigen", "gumtree_uk"])
-        self.assertEqual(len(built.clients), 5)
+        self.assertEqual(list(built.sources), NOT_EBAY)
+        self.assertEqual(len(built.clients), len(NOT_EBAY))
         self.assertTrue(built.ebay_missing_credentials)
 
     def test_registry_builds_all(self):
         from sources.registry import build_sources
         with patch_config(EBAY_CLIENT_ID="id", EBAY_CLIENT_SECRET="secret"):
             built = build_sources(httpx.AsyncClient())
-        self.assertEqual(len(built.sources), len(config.EBAY_MARKETS) + 5)
+        self.assertEqual(len(built.sources), len(config.EBAY_MARKETS) + len(NOT_EBAY))
         self.assertEqual(built.sources["EBAY_IT"].group, "ebay_fast")
         self.assertEqual(built.sources["subito"].group, "subito")
 

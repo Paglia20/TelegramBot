@@ -225,6 +225,20 @@ class GumtreeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(second.price)
         self.assertFalse(second.date_known)
 
+    async def test_suggestions_are_not_results(self):
+        def box(items):
+            return '<div data-q="nearby-results">' + "".join(GT_TILE.format(**i) for i in items) + "</div></body>"
+        nothing = gt_page([]).replace("</body>", box(GT_ITEMS))
+        some = gt_page(GT_ITEMS[:1]).replace("</body>", box(GT_ITEMS[1:]))
+        broken = nothing.replace("<body>", "<body>" + GT_TILE.format(**GT_ITEMS[0]))  # scheda vera ma senza dati
+        with patch_config():
+            def read(page):
+                return GumtreeSource(mock_client(lambda r: httpx.Response(200, text=page))).fetch([KW("f355")])
+            self.assertEqual((await read(nothing)).listings, [])
+            self.assertEqual([x.title for x in (await read(some)).listings], ["Ferrari F40 book"])
+            with self.assertRaises(SourceError):
+                await read(broken)
+
     async def test_fetch_request_and_errors(self):
         seen = []
 

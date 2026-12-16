@@ -22,14 +22,16 @@ from starlette.routing import Route
 
 import config
 from matching import split_terms
+from monitor import group_name, source_group
 from sources.ebay import get_rate_limits
 
 log = logging.getLogger(__name__)
 
 HTML_PATH = config.BASE_DIR / "web" / "dashboard.html"
 QUOTA_REFRESH_SECONDS = 300
+QUOTA_WAIT_SECONDS = 0.05  # di più no: la pagina non deve aspettare eBay
 MAX_BODY_BYTES = 16_384
-EVENT_LOGGERS = ("monitor", "sources", "notifier", "main", "dashboard", "telegram_ui")
+EVENT_LOGGERS = ("monitor", "sources", "notifier", "main", "dashboard", "miniapp", "telegram_ui")
 COOKIE_NAME = "monitor_session"
 LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOCAL_HOSTNAMES = {"127.0.0.1", "localhost"}
@@ -90,6 +92,37 @@ class _EmbeddedServer(uvicorn.Server):
         yield
 
 
+async def serve_app(app, host: str, port: int, **options):
+    """Avvia un server web dentro il bot. Restituisce (server, task) da passare a stop_app."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError:
+        sock.close()
+        raise
+    sock.set_inheritable(True)
+    server = _EmbeddedServer(uvicorn.Config(
+        app, log_config=None, log_level="warning", access_log=False, lifespan="off",
+        proxy_headers=False, server_header=False, date_header=False, **options,
+    ))
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    for _ in range(100):
+        if server.started or task.done():
+            break
+        await asyncio.sleep(0.05)
+    if not server.started:
+        raise OSError("il server web non si è avviato")
+    return server, task
+
+
+async def stop_app(server, task):
+    server.should_exit = True
+    with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+
+
 class _Guard(BaseHTTPMiddleware):
     def __init__(self, app, dashboard: "Dashboard"):
         super().__init__(app)
@@ -133,9 +166,8 @@ class Dashboard:
         self._quota = None
         self._quota_at = 0.0
         self._quota_local_used = 0
-        self._quota_lock = asyncio.Lock()
-        self._server = None
-        self._task = None
+        self._quota_task = None
+        self._running = None
         self.app = self._build_app()
 
     @property
@@ -161,10 +193,16 @@ class Dashboard:
             Route("/api/run", self._run, methods=["POST"]),
             Route("/api/interval", self._interval, methods=["POST"]),
             Route("/api/keywords", self._add_keywords, methods=["POST"]),
+            Route("/api/keywords/{item_id:int}", self._edit_keyword, methods=["POST"]),
             Route("/api/keywords/{item_id:int}", self._remove_keyword, methods=["DELETE"]),
+            Route("/api/always", self._add_always, methods=["POST"]),
+            Route("/api/always/where", self._always_where, methods=["POST"]),
+            Route("/api/always/{item_id:int}", self._remove_always, methods=["DELETE"]),
             Route("/api/excludes", self._add_excludes, methods=["POST"]),
             Route("/api/excludes/{item_id:int}", self._remove_exclude, methods=["DELETE"]),
             Route("/api/markets/{market_id}", self._market, methods=["POST"]),
+            Route("/api/groups/{group_id}", self._group, methods=["POST"]),
+            Route("/api/groups/{group_id}/run", self._run_group, methods=["POST"]),
         ]
         middleware = [
             Middleware(TrustedHostMiddleware, allowed_hosts=self._allowed_hosts(), www_redirect=False),
@@ -174,34 +212,12 @@ class Dashboard:
         return Starlette(routes=routes, middleware=middleware, exception_handlers=handlers)
 
     async def start(self):
-        family = socket.AF_INET6 if ":" in config.DASHBOARD_HOST else socket.AF_INET
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            sock.bind((config.DASHBOARD_HOST, config.DASHBOARD_PORT))
-        except OSError:
-            sock.close()
-            raise
-        sock.set_inheritable(True)
-        server_config = uvicorn.Config(
-            self.app, log_config=None, log_level="warning", access_log=False, lifespan="off",
-            proxy_headers=False, server_header=False, date_header=False,
-        )
-        self._server = _EmbeddedServer(server_config)
-        self._task = asyncio.create_task(self._server.serve(sockets=[sock]))
-        for _ in range(100):
-            if self._server.started or self._task.done():
-                break
-            await asyncio.sleep(0.05)
-        if not self._server.started:
-            raise OSError("il server della dashboard non si è avviato")
+        self._running = await serve_app(self.app, config.DASHBOARD_HOST, config.DASHBOARD_PORT)
         log.info("Dashboard su %s", self.url)
 
     async def stop(self):
-        if self._server and self._task:
-            self._server.should_exit = True
-            with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(self._task, timeout=5)
+        if self._running:
+            await stop_app(*self._running)
 
     def is_local(self, request: Request) -> bool:
         client = request.client.host if request.client else ""
@@ -286,8 +302,7 @@ class Dashboard:
         self.monitor.trigger()
         return JSONResponse({"ok": True, "interval": self.store.interval})
 
-    async def _add_terms(self, request: Request, add, is_keyword: bool) -> Response:
-        data = await self._json(request)
+    def _add_terms(self, data: dict, add, is_keyword: bool) -> Response:
         terms = split_terms(str(data.get("terms", "")))[:50]
         added = [t for t in terms if add(t)]
         if added and is_keyword:
@@ -295,11 +310,58 @@ class Dashboard:
             log.info("Dashboard: aggiunte parole %s", ", ".join(added))
         return JSONResponse({"ok": True, "added": added, "existing": [t for t in terms if t not in added]})
 
+    def _units(self, value):
+        """Fonti scelte per una parola: None = tutte, altrimenti un elenco di fonti esistenti."""
+        if value is None:
+            return None
+        if not isinstance(value, list) or not value or not all(isinstance(u, str) for u in value) \
+                or set(value) - set(self.monitor.units()):
+            raise ApiError(400, "scegli almeno una fonte tra quelle in elenco")
+        return [u for u in self.monitor.units() if u in value]
+
+    @staticmethod
+    def _limit(value):
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1e9:
+            raise ApiError(400, "prezzo non valido")
+        return float(value)
+
     async def _add_keywords(self, request: Request) -> Response:
-        return await self._add_terms(request, self.store.add_keyword, True)
+        data = await self._json(request)
+        units = self._units(data.get("sources"))
+        return self._add_terms(data, lambda term: self.store.add_keyword(term, units), True)
+
+    async def _edit_keyword(self, request: Request) -> Response:
+        """{"sources": [...] o null, "min": euro o null, "max": euro o null}: si cambia solo ciò che c'è."""
+        data, keyword = await self._json(request), self.store.keyword(request.path_params["item_id"])
+        if keyword is None:
+            raise ApiError(404, "questa parola non c'è più")
+        units = self._units(data.get("sources"))
+        low, high = (self._limit(data.get(name, old)) for name, old in
+                     (("min", keyword.price_min), ("max", keyword.price_max)))
+        if low is not None and high is not None and low > high:
+            raise ApiError(400, "il prezzo minimo è più alto del massimo")
+        self.store.set_keyword_prices(keyword.id, low, high)
+        if "sources" in data and units != (list(keyword.units) if keyword.units else None):
+            self.store.set_keyword_units(keyword.id, units)
+            self.monitor.trigger()
+        return JSONResponse({"ok": True})
 
     async def _add_excludes(self, request: Request) -> Response:
-        return await self._add_terms(request, self.store.add_exclude, False)
+        return self._add_terms(await self._json(request), self.store.add_exclude, False)
+
+    async def _add_always(self, request: Request) -> Response:
+        return self._add_terms(await self._json(request), self.store.add_always, False)
+
+    async def _remove_always(self, request: Request) -> Response:
+        return await self._remove(request, self.store.remove_always)
+
+    async def _always_where(self, request: Request) -> Response:
+        """{"sources": [...]}: fonti in cui cercare anche con le parole perenni. [] = nessuna, null = tutte."""
+        sources = (await self._json(request)).get("sources", [])
+        self.store.always_units = [] if sources == [] else self._units(sources)
+        return JSONResponse({"ok": True})
 
     async def _remove(self, request: Request, remove) -> Response:
         removed = remove(request.path_params["item_id"])
@@ -321,7 +383,33 @@ class Dashboard:
         wanted = bool(data.get("enabled"))
         if self.store.is_enabled(market) != wanted:
             self.store.toggle_market(market)
-            self.monitor.trigger()
+            if wanted:
+                self.monitor.trigger(source_group(self.monitor.sources[market]))
+        return JSONResponse({"ok": True})
+
+    def _group_id(self, request: Request) -> str:
+        group = request.path_params["group_id"]
+        if group not in self.monitor.groups():
+            raise ApiError(404, "gruppo sconosciuto")
+        return group
+
+    async def _group(self, request: Request) -> Response:
+        """Accende o spegne tutte le fonti di un gruppo ("enabled") o ne cambia la frequenza ("seconds")."""
+        data = await self._json(request)
+        group = self._group_id(request)
+        if "seconds" in data:
+            try:
+                seconds = int(data["seconds"])
+            except (TypeError, ValueError):
+                raise ApiError(400, "secondi non validi")
+            self.monitor.set_group_interval(group, seconds)
+        if "enabled" in data:
+            self.monitor.set_group_enabled(group, bool(data["enabled"]))
+        return JSONResponse({"ok": True})
+
+    async def _run_group(self, request: Request) -> Response:
+        await self._json(request)
+        self.monitor.trigger(self._group_id(request))
         return JSONResponse({"ok": True})
 
     def _quota_stale(self) -> bool:
@@ -332,16 +420,49 @@ class Dashboard:
         return bool(reset) and reset.timestamp() <= now and self._quota_at < reset.timestamp()
 
     async def _quota_info(self):
+        """Ultima quota letta da eBay. Se è vecchia la si rilegge in sottofondo: comparirà al prossimo aggiornamento."""
         if not self.auth:
             return None
-        async with self._quota_lock:
-            if self._quota_stale():
-                fresh = await get_rate_limits(self.auth)
-                self._quota_at = time.time()
-                if fresh is not None:
-                    self._quota = fresh
-                    self._quota_local_used = self.store.api_calls_today()
+        if self._quota_stale() and (self._quota_task is None or self._quota_task.done()):
+            self._quota_task = asyncio.create_task(self._read_quota())
+        if self._quota_task and not self._quota_task.done():
+            await asyncio.wait({self._quota_task}, timeout=QUOTA_WAIT_SECONDS)
         return self._quota
+
+    async def _read_quota(self):
+        try:
+            fresh = await get_rate_limits(self.auth)
+        except Exception as exc:
+            log.warning("Quota eBay non letta: %s", exc)
+            fresh = None
+        self._quota_at = time.time()
+        if fresh is not None:
+            self._quota = fresh
+            self._quota_local_used = self.store.api_calls_today()
+
+    def _groups(self, disabled: set) -> list:
+        """Ogni gruppo di fonti con il suo ritmo e il suo prossimo controllo."""
+        monitor = self.monitor
+        catalog = monitor.catalog()
+        groups = []
+        for gid in monitor.groups():
+            members = [info for info in catalog if info["group"] == gid]
+            budget = monitor.group_budget(gid)
+            groups.append({
+                "id": gid,
+                "name": group_name(gid),
+                "ebay": any(info["quota_group"] == "ebay" for info in members),
+                "markets": [info["id"] for info in members],
+                "enabled": sum(info["id"] not in disabled for info in members),
+                "fastest": monitor.fastest_interval(gid),
+                "slowest": config.MAX_INTERVAL_SECONDS,
+                "requested": budget.requested,
+                "effective": budget.effective,
+                "daily_calls": budget.daily_calls,
+                # 0 mentre il giro del gruppo è in corso
+                "next_cycle_at": monitor.next_cycle_by_group.get(gid) or None,
+            })
+        return groups
 
     async def status(self) -> dict:
         store, monitor = self.store, self.monitor
@@ -379,23 +500,17 @@ class Dashboard:
         for info in monitor.catalog():
             mid = info["id"]
             h = monitor.health.get(mid)
-            if mid in disabled:
-                state = "disabled"
-            elif monitor.is_paused_by_quota(monitor.sources[mid], now):
-                state = "quota"
-            elif h is None or (h.failures == 0 and not h.last_ok):
-                state = "waiting"
-            elif h.failures:
-                state = "error"
-            else:
-                state = "ok"
+            state = monitor.source_state(mid, now)
+            retry_at = monitor.pause_until(monitor.sources[mid]) if state in ("blocked", "quota") else 0
             markets.append({
+                "blocked_status": h.blocked_status if h else 0, "retry_at": retry_at or None,
                 "id": mid, "name": info["name"], "country": info["country"], "enabled": mid not in disabled,
                 "state": state, "failures": h.failures if h else 0, "last_ok": (h.last_ok or None) if h else None,
                 "last_error": h.last_error if h else "", "last_requests": h.last_requests if h else 0,
                 "last_matches": h.last_matches if h else 0, "next_try": (h.next_try or None) if h and h.failures else None,
             })
 
+        groups = self._groups(disabled)
         counts = store.keyword_counts()
         names = {info["id"]: info["name"] for info in monitor.catalog()}
         recent = store.recent_notified(20)
@@ -419,7 +534,7 @@ class Dashboard:
                 "effective": budget.effective,
                 "min_sustainable": budget.min_interval,
                 "calls_per_cycle": budget.calls_per_cycle,
-                "daily_forecast": budget.daily_calls,
+                "daily_forecast": sum(g["daily_calls"] for g in groups if g["ebay"]),
                 "presets": config.TIMER_PRESETS,
                 "min": config.MIN_INTERVAL_SECONDS,
                 "max": config.MAX_INTERVAL_SECONDS,
@@ -435,11 +550,21 @@ class Dashboard:
                 "requests": last.requests,
                 "skipped_reason": last.skipped_reason,
             },
+            "groups": groups,
             "markets": markets,
-            "keywords": [{"id": k.id, "term": k.term, "created_at": k.created_at, "notified": counts.get(k.term, 0)}
+            "keywords": [{"id": k.id, "term": k.term, "created_at": k.created_at, "notified": counts.get(k.term, 0),
+                          "sources": list(k.units) if k.units else None,
+                          "source_names": ["eBay" if u == "ebay" else group_name(u) for u in k.units or ()],
+                          "min": k.price_min, "max": k.price_max}
                          for k in store.keywords()],
             "excludes": [{"id": i, "term": t} for i, t in store.excludes()],
-            "stats": {**store.notification_stats(today_start), "seen_total": store.seen_count()},
+            "always": [{"id": i, "term": t} for i, t in store.always()],
+            "always_sources": store.always_units,
+            "always_source_names": None if store.always_units is None else [
+                "eBay" if u == "ebay" else group_name(u) for u in store.always_units],
+            "always_text": self.monitor.extra_text(),
+            "stats": {**store.notification_stats(today_start), "seen_total": store.seen_count(),
+                      "clearable": store.clearable_count(), "db_bytes": store.size_bytes()},
             "recent": recent,
             "events": list(self.events.records)[-80:][::-1],
         }

@@ -1,5 +1,7 @@
 # Fase 4: analisi delle fonti
 
+> Aggiornamento del 15 dicembre 2026: lo stato attuale di ogni fonte è in [Tabella-Fonti.md](Tabella-Fonti.md). Questo documento resta come analisi iniziale: alcune previsioni (Vinted, FerrariChat, OLX) sono cambiate alla prova dei fatti.
+
 Data: 6 dicembre 2026. Le prove su Subito, Marktplaats e OLX le ho fatte dal browser del tuo Mac, quindi con il tuo IP di casa. Per le altre fonti ho fatto ricerche e non prove dirette, e lo indico ogni volta.
 
 # Parte 1: Subito.it

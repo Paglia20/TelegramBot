@@ -1,9 +1,12 @@
 import asyncio
 import importlib.util
+import time
 import unittest
+from types import SimpleNamespace
 
 import config
-from monitor import Monitor
+from monitor import Monitor, SourceHealth
+from storage import item_code
 from tests.helpers import FakeNotifier, FakeSource, make_listing, patch_config, temp_storage
 
 HAS_PTB = importlib.util.find_spec("telegram") is not None
@@ -12,6 +15,7 @@ CHAT_ID = 42
 if HAS_PTB:
     from telegram.error import BadRequest, Forbidden, NetworkError
 
+    import telegram_panel as panel
     import telegram_ui as ui
     from notifier import Notifier, format_listing
 
@@ -34,11 +38,14 @@ class FakeQuery:
         self.data = data
         self.edits = []
 
-    async def answer(self):
-        pass
+    async def answer(self, text=None, show_alert=False):
+        self.notice = text
 
     async def edit_message_text(self, text, **kwargs):
         self.edits.append((text, kwargs))
+
+    async def edit_message_reply_markup(self, reply_markup=None):
+        self.edits.append(("", {"reply_markup": reply_markup}))
 
 
 class FakeMessage:
@@ -81,6 +88,9 @@ class FakeTelegramBot:
 
     async def send_message(self, chat_id, text, **kwargs):
         self.messages.append((chat_id, text))
+
+    async def set_chat_menu_button(self, chat_id=None, menu_button=None):
+        self.menu_buttons = {**getattr(self, "menu_buttons", {}), chat_id: menu_button}
 
 
 class FakeContext:
@@ -154,7 +164,7 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
         await notifier.send_listing(item, "x")
         item.images = []
         await notifier.send_listing(item, "x")
-        self.assertEqual(bot.calls, [("album", config.MAX_PHOTOS), ("photo", CHAT_ID), ("text", CHAT_ID)])
+        self.assertEqual(bot.calls, [("album", config.MAX_PHOTOS), ("text", CHAT_ID), ("photo", CHAT_ID), ("text", CHAT_ID)])
 
     async def test_rejected_album_falls_back_to_first_photo(self):
         class AlbumFails(FakeBot):
@@ -232,8 +242,117 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         self.store.add_keyword("RTX 4090")
         query = await self.press("k")
         button = query.edits[-1][1]["reply_markup"].inline_keyboard[0][0]
-        await self.press(button.callback_data)
+        card = await self.press(button.callback_data)
+        self.assertEqual(len(self.store.keywords()), 1)
+        await self.press(next(d for d, text in self.buttons(card).items() if text == "Rimuovi"))
         self.assertEqual(self.store.keywords(), [])
+
+    async def notified(self, title="Ferrari F40 modellino rotto 1:18", **extra):
+        self.store.add_keyword("ferrari f40")
+        self.store.insert_seen(make_listing("9", title, **extra), "fp9", "ferrari f40")
+        return item_code("ebay:9")
+
+    async def test_save_button_under_a_notification(self):
+        code = await self.notified()
+        query = await self.press(f"sv:{code}")
+        self.assertIn("Salvato", query.notice)
+        self.assertIn("Salvato", self.buttons(query)[f"sv:{code}"])
+        self.assertTrue(self.store.is_saved(CHAT_ID, "ebay:9"))
+        self.assertFalse(self.store.is_saved(99, "ebay:9"))
+        await ui.cmd_salvati(FakeUpdate(self.chat), self.ctx())
+        self.assertIn("modellino rotto", self.chat.sent[-1][0])
+        query = await self.press(f"sd:0:{code}")
+        self.assertIn("salvati (0)", query.edits[-1][0])
+        query = await self.press("sv:0000000000000000")
+        self.assertIn("non è più nello storico", query.notice)
+
+    async def test_stranger_cannot_use_notification_buttons(self):
+        code = await self.notified()
+        for data in (f"sv:{code}", f"xa:{code}:rotto", "sa"):
+            update = FakeUpdate(FakeChat(chat_id=7), data=data)
+            await ui.on_button(update, self.ctx())
+            self.assertEqual(update.callback_query.edits, [])
+        self.assertEqual((self.store.excludes(), self.store.saved_count(7)), ([], 0))
+
+    async def test_exclude_a_word_from_a_notification_and_undo(self):
+        code = await self.notified()
+        choices = self.buttons(await self.press(f"xw:{code}"))
+        # Le parole cercate e i numeri non si propongono: escluderli spegnerebbe la ricerca.
+        self.assertEqual([t for t in choices.values()], ["modellino", "rotto", "Scrivi tu", "Indietro"])
+        query = await self.press(f"xa:{code}:rotto")
+        self.assertEqual([t for _, t in self.store.excludes()], ["rotto"])
+        undo = next(d for d in self.buttons(query) if d.startswith("xu:"))
+        query = await self.press(undo)
+        self.assertEqual(self.store.excludes(), [])
+        self.assertIn(f"sv:{code}", self.buttons(query))
+        self.assertIn(f"sv:{code}", self.buttons(await self.press(f"xw:{code}:x")))
+        await self.press(f"xa:{code}:ferrari")
+        self.assertEqual(self.store.excludes(), [])
+
+    async def test_keyword_sources_from_the_menu(self):
+        self.use_groups()
+        kid = self.store.keywords()[0].id
+        await self.press(f"ks:{kid}:0:subito")
+        self.assertEqual(self.store.keyword(kid).units, ("subito",))
+        query = await self.press(f"ks:{kid}:0:ebay")
+        self.assertEqual(set(self.store.keyword(kid).units), {"subito", "ebay"})
+        self.assertIn("solo", query.edits[-1][0])
+        await self.press(f"ks:{kid}:0:ebay")
+        query = await self.press(f"ks:{kid}:0:subito")
+        self.assertIsNone(self.store.keyword(kid).units)
+        self.assertIn("tutte", query.notice)
+        await self.press(f"ks:{kid}:0:inventata")
+        self.assertIsNone(self.store.keyword(kid).units)
+        await self.press(f"ks:{kid}:0:subito")
+        await self.press(f"kt:{kid}")
+        self.assertIsNone(self.store.keyword(kid).units)
+
+    async def test_clear_database_needs_two_recent_confirmations(self):
+        self.store.insert_seen(make_listing("1"), "fp", "rtx")
+        old = int(time.time()) - panel.CLEAR_CONFIRM_SECONDS - 5
+        for data in ("cx", "cx:ok", f"cx:{old}", "cx:1", "cx:99999999999"):
+            await self.press(data)
+            self.assertEqual(self.store.seen_count(), 1, data)
+        last = next(d for d in self.buttons(await self.press("cx:ok")) if d.startswith("cx:"))
+        self.store.add_user(99, "Luca")
+        await ui.on_button(FakeUpdate(FakeChat(chat_id=99), data=last), self.ctx())
+        self.assertEqual(self.store.seen_count(), 1)
+        query = await self.press(last)
+        self.assertIn("tolti 1", query.notice)
+        self.assertEqual(self.store.seen_count(), 0)
+        self.assertIn("già vuoto", (await self.press("cx")).edits[-1][0])
+
+    async def test_price_limit_from_the_menu(self):
+        self.store.add_keyword("rolex")
+        self.assertNotIn("€", (await self.press("k")).edits[-1][0])
+        await self.press("kp:1")
+        await ui.on_text(FakeUpdate(self.chat, text="50 - 200 €"), self.ctx())
+        k = self.store.keyword(1)
+        self.assertEqual((k.price_min, k.price_max), (50, 200))
+        self.assertIn("da 50 € fino a 200 €", self.chat.sent[-1][0])
+        await self.press("kp:1")
+        await ui.on_text(FakeUpdate(self.chat, text="tanto"), self.ctx())
+        self.assertIn("Non ho capito", self.chat.sent[-2][0])
+        self.assertEqual(self.store.keyword(1).price_max, 200)
+        for text, expected in {"-200": (None, 200), "200": (None, 200), "50-": (50, None), "no": (None, None),
+                               "12,50-20": (12.5, 20), "200-50": None, "-": None, "": None, "1e9": None}.items():
+            self.assertEqual(ui.parse_prices(text), expected, text)
+
+    async def test_always_words(self):
+        self.assertEqual([t for _, t in self.store.always()], config.ALWAYS_WORDS)
+        first_id, first = self.store.always()[0]
+        self.assertIn(first, (await self.press("al")).edits[-1][0])
+        await self.press(f"ad:{first_id}")
+        self.assertNotIn(first, [t for _, t in self.store.always()])
+        await self.press("aa")
+        await ui.on_text(FakeUpdate(self.chat, text="jantes, wheels"), self.ctx())
+        self.assertEqual([t for _, t in self.store.always()][-2:], ["jantes", "wheels"])
+        self.store.always_units = []
+        await self.press("as:0:ebay")  # qui eBay è l'unica fonte: sceglierla vuol dire "tutte"
+        self.assertIsNone(self.store.always_units)
+        query = await self.press("as:0:ebay")
+        self.assertEqual(self.store.always_units, [])
+        self.assertIn("spente", query.notice)
 
     async def test_excludes_commands(self):
         await ui.cmd_escludi(FakeUpdate(self.chat), self.ctx(["cover,", "custodia"]))
@@ -241,16 +360,145 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         await ui.cmd_includi(FakeUpdate(self.chat), self.ctx(["cover"]))
         self.assertEqual([t for _, t in self.store.excludes()], ["custodia"])
 
-    async def test_timer(self):
-        query = await self.press("ts:60")
-        self.assertEqual(self.store.interval, 60)
-        self.assertIn("Timer effettivo", query.edits[-1][0])
-        await self.press("tc")
-        await ui.on_text(FakeUpdate(self.chat, text="5"), self.ctx())
-        self.assertEqual(self.store.interval, config.MIN_INTERVAL_SECONDS)
-        await self.press("tc")
-        await ui.on_text(FakeUpdate(self.chat, text="abc"), self.ctx())
+    def use_groups(self):
+        for sid, src in self.monitor.sources.items():
+            src.group = "ebay_slow" if sid in ("EBAY_US", "EBAY_AU") else "ebay_fast"
+        site = self.monitor.sources["EBAY_IT"]
+        site.group, site.quota_group, site.name = "subito", None, "Subito.it"
+        self.store.add_keyword("rtx 4090")
+
+    @staticmethod
+    def buttons(query):
+        return {b.callback_data: b.text for row in query.edits[-1][1]["reply_markup"].inline_keyboard for b in row}
+
+    async def test_timer_command_sets_both_ebay_groups_only(self):
+        self.use_groups()
+        await ui.cmd_timer(FakeUpdate(self.chat), self.ctx(["900"]))
+        self.assertEqual(self.monitor.group_budget("ebay_fast").effective, 900)
+        self.assertEqual(self.monitor.group_budget("ebay_slow").effective, 900)
+        self.assertEqual(self.monitor.group_budget("subito").effective, 60)
+        await ui.cmd_timer(FakeUpdate(self.chat), self.ctx(["abc"]))
         self.assertIn("numero", self.chat.sent[-2][0])
+
+    async def test_frequency_of_one_group(self):
+        self.use_groups()
+        query = await self.press("f:subito")
+        self.assertIn("fs:600:subito", self.buttons(query))
+        query = await self.press("fs:600:subito")
+        self.assertEqual(self.monitor.group_budget("subito").effective, 600)
+        self.assertIn("10 min", query.notice)
+        await self.press("fs:0:subito")
+        self.assertEqual(self.monitor.group_budget("subito").effective, 60)
+        await self.press("fc:subito")
+        await ui.on_text(FakeUpdate(self.chat, text="450"), self.ctx())
+        self.assertEqual(self.monitor.group_budget("subito").effective, 450)
+
+    async def test_group_off_and_on_keeps_single_choices(self):
+        self.use_groups()
+        await self.press("mt:EBAY_FR")
+        query = await self.press("off:ebay_fast")
+        self.assertEqual({s.id for s in self.monitor.active_sources()}, {"EBAY_IT", "EBAY_US", "EBAY_AU"})
+        self.assertIn("on:ebay_fast", self.buttons(query))
+        await self.press("on:ebay_fast")
+        self.assertFalse(self.store.is_enabled("EBAY_FR"))
+        self.assertTrue(self.store.is_enabled("EBAY_DE"))
+
+    async def test_run_now_respects_pause_and_blocks(self):
+        self.use_groups()
+        woken = []
+        self.monitor.trigger = lambda group=None: woken.append(group)
+        self.assertIn("avviato", (await self.press("run:subito")).notice)
+        self.monitor.health["EBAY_IT"].blocked_status = 403
+        self.monitor.quota_pause_until["EBAY_IT"] = time.time() + 600
+        self.assertIn("senza insistere", (await self.press("run:subito")).notice)
+        self.store.paused = True
+        self.assertIn("in pausa", (await self.press("run")).notice)
+        self.assertEqual(woken, ["subito"])
+
+    async def test_block_is_visible_from_the_first_screen(self):
+        self.use_groups()
+        self.monitor.health["EBAY_IT"].blocked_status = 403
+        self.monitor.quota_pause_until["EBAY_IT"] = time.time() + 600
+        text = (await self.press("m")).edits[-1][0]
+        down, active = text.split("<b>ATTIVE")
+        self.assertIn("Subito.it: <b>BLOCCATA dal sito (403)</b>", down)
+        self.assertIn("eBay", active)
+        self.assertNotIn("Subito.it", active)
+        self.assertEqual(self.buttons(await self.press("so"))["g:subito"], f"{panel.RED} Subito.it")
+
+    async def test_source_colours(self):
+        self.use_groups()
+        for h in self.monitor.health.values():
+            h.last_ok = time.time()
+        self.assertEqual(self.buttons(await self.press("so"))["ge"], f"{panel.GREEN} eBay")
+        self.monitor.health["EBAY_DE"].failures = 3
+        self.assertEqual(self.buttons(await self.press("so"))["ge"], f"{panel.YELLOW} eBay")
+        self.assertIn("eBay: rispondono ", (await self.press("m")).edits[-1][0])
+        await self.press("off:subito")
+        self.assertIn("SPENTE (1)", (await self.press("m")).edits[-1][0])
+
+    async def test_priority_is_changed_with_buttons(self):
+        self.use_groups()
+        self.assertEqual(self.monitor.units(), ["ebay", "subito"])
+        query = await self.press("pm:subito")
+        self.assertIn("Priorità 2 di 2", query.edits[-1][0])
+        self.assertNotIn("pv:down:subito", self.buttons(query))
+        query = await self.press("pv:up:subito")
+        self.assertEqual(self.monitor.units(), ["subito", "ebay"])
+        self.assertEqual(query.notice, "Subito.it: priorità 1.")
+        self.assertEqual(self.monitor.groups()[0], "subito")
+        await self.press("pz")
+        self.assertEqual(self.monitor.units(), ["subito", "ebay"])
+        await self.press("pz:1")
+        self.assertEqual(self.monitor.units(), ["ebay", "subito"])
+
+    async def test_screens_stay_small(self):
+        for i in range(20):
+            self.store.add_keyword(f"parola {i}")
+            src = FakeSource("EBAY_IT")
+            src.id = src.group = f"sito{i}"
+            src.quota_group = None
+            self.monitor.sources[src.id] = src
+            self.monitor.health[src.id] = SourceHealth()
+        for data in ("m", "x", "so", "so:1", "so:99", "pr", "pr:2", "t", "k", "k:3", "al", "al:1", "aw"):
+            query = await self.press(data)
+            self.assertLessEqual(len(self.buttons(query)), 11, data)
+            self.assertLess(len(query.edits[-1][0]), 4096)
+
+    async def test_every_button_leads_somewhere(self):
+        self.use_groups()
+        self.store.add_exclude("cover")
+        self.store.insert_seen(make_listing("1", "RTX <4090>"), "fp", "rtx 4090")
+        actions = {"p", "run", "ka", "ea", "aa", "ad", "as", "ui", "kd", "ed", "mt", "fs", "fc", "on", "off", "ud", "pv", "kp", "ks", "kt", "sd"}
+        self.store.set_saved(CHAT_ID, "ebay:1", True)
+        self.store.insert_seen(make_listing("2"), "fp2", "rtx 4090")
+        seen, todo = set(), ["m"]
+        while todo:
+            data = todo.pop()
+            if data in seen:
+                continue
+            seen.add(data)
+            query = await self.press(data)
+            self.assertLessEqual(len(data.encode()), 64)
+            self.assertLess(len(query.edits[-1][0]), 4096)
+            self.assertIsNone(query.notice, data)
+            todo += [d for d in self.buttons(query) if d.split(":")[0] not in actions and not d.startswith("cx:1")]
+        for expected in ("so", "x", "pr", "pm:subito", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow", "cx", "cx:ok", "sa", "kw:1", "kc:1", "al", "aw"):
+            self.assertIn(expected, seen)
+
+    async def test_old_buttons_open_the_new_panel(self):
+        query = await self.press("ts:60")
+        self.assertIn("vecchio messaggio", query.notice)
+        self.assertIn("Monitor annunci", query.edits[-1][0])
+
+    async def test_guests_cannot_manage_people(self):
+        self.store.add_user(99, "Luca")
+        for data in ("u", "ui", "ud:99"):
+            update = FakeUpdate(FakeChat(chat_id=99), data=data)
+            await ui.on_button(update, self.ctx())
+            self.assertEqual(update.callback_query.edits, [])
+            self.assertEqual(update.effective_chat.sent, [])
+        self.assertTrue(self.store.is_user(99))
 
     async def test_markets_and_pause(self):
         await self.press("mt:EBAY_CH")
@@ -285,25 +533,40 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         await ui.cmd_dashboard(FakeUpdate(self.chat), self.ctx())
         self.assertIn("127.0.0.1:8765", self.chat.sent[-1][0])
         self.app.bot_data["dashboard"] = FakeDashboard(True)
-        await self.press("db")
+        await ui.cmd_dashboard(FakeUpdate(self.chat), self.ctx())
         text, kwargs = self.chat.sent[-1]
         self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].url, "https://m.example.com/login?t=abc")
         self.assertNotIn("login?t", text)
 
+    async def test_miniapp_button_when_it_is_on(self):
+        await ui.cmd_menu(FakeUpdate(self.chat), self.ctx())
+        self.assertIsNone(self.chat.sent[-1][1]["reply_markup"].inline_keyboard[0][0].web_app)
+        self.app.bot_data["miniapp"] = SimpleNamespace(url="https://annunci.rete.ts.net")
+        for command in (ui.cmd_menu, ui.cmd_dashboard):
+            await command(FakeUpdate(self.chat), self.ctx())
+            button = self.chat.sent[-1][1]["reply_markup"].inline_keyboard[0][0]
+            self.assertEqual(button.web_app.url, "https://annunci.rete.ts.net")
+        code = await self.invite_code()
+        bot = FakeTelegramBot()
+        await ui.cmd_start(FakeUpdate(FakeChat(chat_id=99)), self.ctx_with_bot(bot, [code]))
+        self.assertEqual(bot.menu_buttons[99].web_app.url, "https://annunci.rete.ts.net")
+        await ui.on_button(FakeUpdate(self.chat, data="ud:99"), self.ctx_with_bot(bot))
+        self.assertEqual(bot.menu_buttons[99].type, "default")
+
     async def test_register_handlers(self):
         app = FakeApp({"store": self.store})
         ui.register(app)
-        self.assertEqual(len(app.handlers), 19)
+        self.assertEqual(len(app.handlers), 22)
         self.assertEqual(app.error_handlers, [ui.on_error])
 
     async def test_friend_who_blocked_the_bot_is_added_and_owner_is_told(self):
         code = await self.invite_code()
         friend = FakeChat(chat_id=99, blocked=True)
         bot = FakeTelegramBot()
-        await ui.cmd_start(FakeUpdate(friend, user=FakeUser("Mattia")), self.ctx_with_bot(bot, [code]))
+        await ui.cmd_start(FakeUpdate(friend, user=FakeUser("Luca")), self.ctx_with_bot(bot, [code]))
         self.assertTrue(ui.is_authorized(self.store, 99))
         self.assertEqual(bot.messages[0][0], CHAT_ID)
-        self.assertIn("Mattia si è collegato", bot.messages[0][1])
+        self.assertIn("Luca si è collegato", bot.messages[0][1])
         self.assertIn("ha bloccato il bot", bot.messages[0][1])
 
     async def test_error_handler_never_raises(self):

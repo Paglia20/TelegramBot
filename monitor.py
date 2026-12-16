@@ -7,8 +7,9 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 import config
-from matching import Matcher, fingerprint
+from matching import Matcher, fingerprint, normalize
 from sources import QuotaExceeded, Source
+from storage import OUT_OF_PRICE
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ class SourceHealth:
     last_ok: float = 0.0
     last_requests: int = 0
     last_matches: int = 0
+    blocked_status: int = 0  # 403 o 429 se il sito ci ha rifiutato, 0 dopo la prima risposta buona
 
 
 @dataclass
@@ -60,6 +62,46 @@ class Budget:
 
 def source_group(src) -> str:
     return getattr(src, "group", None) or "default"
+
+
+def source_unit(src) -> str:
+    """Voce della lista di priorità: tutti i mercati eBay contano come una sola, "ebay"."""
+    return getattr(src, "quota_group", None) or source_group(src)
+
+
+class PriorityTurn:
+    """Un gruppo alla volta invia le notifiche. Se più gruppi aspettano, passa quello con priorità più alta."""
+
+    def __init__(self, rank):
+        self._rank = rank  # funzione: gruppo -> posizione, 0 = la più importante
+        self._busy = False
+        self._waiting: list = []
+
+    async def acquire(self, group):
+        if not self._busy:
+            self._busy = True
+            return
+        entry = (group, asyncio.get_running_loop().create_future())
+        self._waiting.append(entry)
+        try:
+            await entry[1]
+        except asyncio.CancelledError:
+            if entry in self._waiting:
+                self._waiting.remove(entry)
+            else:
+                self.release()  # il turno era già arrivato: lo passa al prossimo
+            raise
+
+    def release(self):
+        if not self._waiting:
+            self._busy = False
+            return
+        entry = min(self._waiting, key=lambda e: self._rank(e[0]))
+        self._waiting.remove(entry)
+        if entry[1].done():  # attesa annullata
+            self.release()
+        else:
+            entry[1].set_result(None)
 
 
 def group_settings(group: str):
@@ -107,22 +149,31 @@ class Monitor:
         self.next_cycle_by_group: dict = {}
         self._running = 0
         self._stopping = False
-        self._lock = asyncio.Lock()
+        self._turn = PriorityTurn(self._group_rank)
         self.backlog: list = []
-        self.catchup_floor = self._compute_catchup_floor()
+        self._extra_next: dict = {}  # fonte -> quando fare la prossima ricerca con le parole perenni
+        self._extra_turn: dict = {}  # fonte -> a che punto è il giro
+        self.catchup_floor = self._compute_catchup_floor(config.MAX_CATCHUP_HOURS)
+        for src in sources.values():  # le fonti lente recuperano più ore, vedi ForumSource
+            if getattr(src, "catchup_hours", None):
+                src.catchup_floor = self._compute_catchup_floor(src.catchup_hours)
 
-    def _compute_catchup_floor(self) -> float:
+    def _floor_for(self, source_id: str) -> float:
+        own = getattr(self.sources.get(source_id), "catchup_floor", None)
+        return self.catchup_floor if own is None else own
+
+    def _compute_catchup_floor(self, hours: float) -> float:
         """Annunci pubblicati prima di questo momento non vengono notificati.
 
         Se il bot era spento da poco, si riparte da dove si era rimasti (con 15 minuti di margine).
-        Se era spento da molto, si recuperano solo le ultime MAX_CATCHUP_HOURS ore.
+        Se era spento da molto, si recuperano solo le ultime `hours` ore.
         """
         now = time.time()
-        floor = now - config.MAX_CATCHUP_HOURS * 3600
+        floor = now - hours * 3600
         last = self.store.last_active
         if last:
             floor = max(floor, last - config.NEW_KEYWORD_LOOKBACK_MINUTES * 60)
-            if now - last > 3600:
+            if now - last > 3600 and hours == config.MAX_CATCHUP_HOURS:
                 log.info("Il bot era spento da %d minuti: notifico solo gli annunci dopo le %s",
                          (now - last) // 60, time.strftime("%d/%m %H:%M", time.localtime(floor)))
         return min(floor, now)
@@ -137,7 +188,140 @@ class Monitor:
         return min(pending) if pending else 0.0
 
     def groups(self) -> list:
-        return list(dict.fromkeys(source_group(s) for s in self.sources.values()))
+        """I gruppi, in ordine di priorità."""
+        ranks = self._ranks()
+        ordered = sorted(self.sources.values(), key=lambda s: ranks[source_unit(s)])
+        return list(dict.fromkeys(source_group(s) for s in ordered))
+
+    def units(self) -> list:
+        """Le fonti in ordine di priorità: quello scelto dall'utente, altrimenti quello di config.py."""
+        place = {u: i for i, u in enumerate(config.SOURCE_PRIORITY)}
+        default = sorted(dict.fromkeys(source_unit(s) for s in self.sources.values()),
+                         key=lambda u: place.get(u, len(place)))
+        order = [u for u in self.store.source_order if u in default]
+        for i, unit in enumerate(default):
+            if unit not in order:  # fonte aggiunta dopo: subito dietro a quella che la precede in config.py
+                order.insert(order.index(default[i - 1]) + 1 if i else 0, unit)
+        return order
+
+    def unit_members(self, unit: str) -> list:
+        return [s.id for s in self.sources.values() if source_unit(s) == unit]
+
+    def unit_of(self, source_id: str) -> str:
+        src = self.sources.get(source_id)
+        return source_unit(src) if src else source_id
+
+    def keywords_for(self, src, keywords: Optional[list] = None) -> list:
+        """Le parole da cercare su questa fonte: quelle per tutte le fonti più quelle legate a lei."""
+        unit = source_unit(src)
+        return [k for k in (self.store.keywords() if keywords is None else keywords) if k.covers(unit)]
+
+    def extra_terms(self, src, keywords: Optional[list] = None) -> list:
+        """Le ricerche in più di una fonte: ogni sua parola chiave combinata con ogni parola perenne."""
+        units = self.store.always_units
+        if not getattr(src, "by_keyword", False) or (units is not None and source_unit(src) not in units):
+            return []
+        always = [(word, normalize(word)) for _, word in self.store.always()]
+        return list(dict.fromkeys(f"{k.term} {word}" for word, norm in always for k in self.keywords_for(src, keywords)
+                                  if f" {norm} " not in f" {k.norm} "))
+
+    def extra_text(self) -> str:
+        """Quanto costano le parole perenni adesso, in una frase per mini app, /menu e dashboard."""
+        keywords = self.store.keywords()
+        counts = {source_unit(src): len(self.extra_terms(src, keywords)) for src in self.active_sources()}
+        ebay, sites = counts.pop("ebay", 0), max(counts.values(), default=0)
+        if not ebay and not sites:
+            return "Adesso non c'è nessuna ricerca in più."
+
+        def tour(n, every):
+            minutes = n * every // 60
+            total = f"{minutes} minuti" if minutes < 120 else f"circa {round(minutes / 60)} ore"
+            return f"{n} {'ricerca' if n == 1 else 'ricerche'} in più, una ogni {every // 60} minuti: giro completo in {total}"
+        parts = [tour(sites, config.ALWAYS_SEARCH_SECONDS)] if sites else []
+        if ebay:
+            parts.append("su eBay " + tour(ebay, config.EBAY_ALWAYS_SEARCH_SECONDS))
+        text = "; ".join(parts) + "."
+        return text[0].upper() + text[1:]
+
+    @staticmethod
+    def _extra_every(src) -> int:
+        if getattr(src, "quota_group", None):
+            return config.EBAY_ALWAYS_SEARCH_SECONDS
+        return max(config.ALWAYS_SEARCH_SECONDS, 2 * config.GROUP_INTERVALS.get(source_group(src), 0))
+
+    async def _fetch_extra(self, src, keywords: list, stats: CycleStats) -> list:
+        """Al massimo una ricerca in più per volta, a turno. Se fallisce si passa oltre: il giro normale non ne risente."""
+        terms = self.extra_terms(src, keywords)
+        if getattr(src, "by_keyword", False):
+            src.extra_terms = terms
+        now = time.time()
+        # La prima parte in un momento a caso, così le fonti non cercano tutte insieme.
+        due = self._extra_next.setdefault(src.id, now + random.uniform(0, self._extra_every(src)))
+        if not terms or now < due or self._halted() or self.is_paused_by_quota(src, now) or self.health[src.id].failures:
+            return []
+        self._extra_next[src.id] = now + self._extra_every(src)
+        turn = self._extra_turn.get(src.id, 0)
+        self._extra_turn[src.id] = turn + 1
+        term = terms[turn % len(terms)]
+        stats.add_requests(1, bool(getattr(src, "quota_group", None)))
+        try:
+            found = await asyncio.wait_for(src.search_extra(term), timeout=config.HTTP_TIMEOUT_SECONDS * 4)
+        except QuotaExceeded as exc:
+            await self._on_quota(src, exc)
+            return []
+        except Exception as exc:
+            log.warning("%s: ricerca in più %r fallita: %s", src.name, term, exc)
+            return []
+        log.info("%s: ricerca in più %r, %d annunci letti", src.name, term, len(found))
+        # Senza data non si può dire se è nuovo, e una ricerca diversa fa emergere soprattutto annunci vecchi.
+        return [x for x in found if x.created_at]
+
+    def enabled_units(self) -> list:
+        disabled = self.store.disabled_sources()
+        return [u for u in self.units() if any(sid not in disabled for sid in self.unit_members(u))]
+
+    def move_unit(self, unit: str, how: str) -> bool:
+        """Sposta una fonte accesa: up, down, top, bottom. Le fonti spente non contano come posto."""
+        active = self.enabled_units()
+        if unit not in active:
+            return False
+        i = active.index(unit)
+        j = {"up": i - 1, "down": i + 1, "top": 0, "bottom": len(active) - 1}.get(how, i)
+        if j == i or not 0 <= j < len(active):
+            return False
+        order = self.units()
+        order.remove(unit)
+        order.insert(order.index(active[j]) + (j > i), unit)
+        self.store.source_order = order
+        return True
+
+    def set_priority(self, order) -> bool:
+        """Nuovo ordine completo delle fonti accese. Le spente restano al loro posto."""
+        active = self.enabled_units()
+        if not isinstance(order, list) or not all(isinstance(u, str) for u in order) or sorted(order) != sorted(active):
+            return False
+        wanted = iter(order)
+        self.store.source_order = [next(wanted) if u in active else u for u in self.units()]
+        return True
+
+    def reset_priority(self):
+        self.store.source_order = []
+
+    def _ranks(self) -> dict:
+        return {unit: i for i, unit in enumerate(self.units())}
+
+    def _group_rank(self, group) -> int:
+        groups = self.groups()
+        return groups.index(group) if group in groups else len(groups)
+
+    def _by_priority(self, entries: list, source_of) -> list:
+        """Ordina per priorità della fonte. A pari priorità resta l'ordine di prima."""
+        ranks = self._ranks()
+
+        def rank(entry):
+            src = self.sources.get(source_of(entry))
+            return ranks[source_unit(src)] if src else len(ranks)
+        return sorted(entries, key=rank)
 
     def catalog(self) -> list:
         """Tutte le fonti conosciute, accese e spente, nell'ordine in cui sono state registrate."""
@@ -147,9 +331,15 @@ class Monitor:
             for s in self.sources.values()
         ]
 
-    def trigger(self):
+    def trigger(self, group: Optional[str] = None):
+        """Fa partire subito il prossimo controllo: di un solo gruppo, oppure di tutti."""
+        if group is not None:
+            self._wakes.setdefault(group, asyncio.Event()).set()
+            self.next_cycle_by_group.pop(group, None)
+            return
         for event in self._wakes.values():
             event.set()
+        self.next_cycle_by_group.clear()
 
     def request_stop(self):
         self._stopping = True
@@ -162,6 +352,49 @@ class Monitor:
         key = getattr(src, "quota_group", None) or src.id
         return self.quota_pause_until.get(key, 0) > (now or time.time())
 
+    def pause_until(self, src) -> float:
+        return self.quota_pause_until.get(getattr(src, "quota_group", None) or src.id, 0)
+
+    def source_state(self, sid: str, now: Optional[float] = None) -> str:
+        """disabled, blocked (403/429), quota, idle (accesa ma nessuna parola la usa), waiting, error oppure ok."""
+        h = self.health[sid]
+        if not self.store.is_enabled(sid):
+            return "disabled"
+        if h.blocked_status:
+            return "blocked"
+        if self.is_paused_by_quota(self.sources[sid], now):
+            return "quota"
+        keywords = self.store.keywords()
+        if keywords and not self.keywords_for(self.sources[sid], keywords):
+            return "idle"
+        if h.failures:
+            return "error"
+        return "ok" if h.last_ok else "waiting"
+
+    def fastest_interval(self, group: str) -> int:
+        """La frequenza più alta ammessa: dal ritmo in config.py per i siti, dalla quota per eBay."""
+        return max(group_settings(group)[0] or 0, self.group_budget(group).min_interval, config.MIN_INTERVAL_SECONDS)
+
+    def set_group_interval(self, group: str, seconds: int):
+        lowest = group_settings(group)[0] or config.MIN_INTERVAL_SECONDS
+        self.store.set_group_interval(group, max(lowest, min(config.MAX_INTERVAL_SECONDS, seconds)))
+        self.trigger(group)
+
+    def set_group_enabled(self, group: str, enabled: bool):
+        """Accende o spegne un gruppo. Riaccendendolo tornano solo le fonti che erano accese prima."""
+        ids = [s.id for s in self.sources.values() if source_group(s) == group]
+        on = [sid for sid in ids if self.store.is_enabled(sid)]
+        if enabled:
+            wanted = set(self.store.group_memory(group)) & set(ids) or set(ids)
+            for sid in ids:
+                if sid in wanted and sid not in on:
+                    self.store.toggle_market(sid)
+            self.trigger(group)
+        elif on:
+            self.store.remember_group(group, on)
+            for sid in on:
+                self.store.toggle_market(sid)
+
     def active_sources(self, group: Optional[str] = None) -> list:
         disabled = self.store.disabled_sources()
         return [s for s in self.sources.values()
@@ -170,20 +403,25 @@ class Monitor:
     def _make_budget(self, sources: list, requested: int, share: float) -> Budget:
         keywords = self.store.keywords()
         per_group: dict = {}
+        extra: dict = {}  # chiamate al giorno per le ricerche con le parole perenni
         total = 0
         for src in sources:
-            n = src.requests_per_cycle(keywords) if keywords else 0
+            wanted = self.keywords_for(src, keywords)
+            n = src.requests_per_cycle(wanted) if wanted else 0
             total += n
             if getattr(src, "quota_group", None):
                 per_group[src.quota_group] = per_group.get(src.quota_group, 0) + n
+                if self.extra_terms(src, keywords):
+                    extra[src.quota_group] = extra.get(src.quota_group, 0) + 86400 // self._extra_every(src)
         min_interval = 0
         for quota, calls in per_group.items():
             limit = QUOTA_LIMITS.get(quota)
             if limit and calls:
-                usable = limit * config.EBAY_BUDGET_SAFETY * share
+                full = limit * config.EBAY_BUDGET_SAFETY * share
+                usable = max(full / 2, full - extra.get(quota, 0))
                 min_interval = max(min_interval, math.ceil(calls * 86400 / usable))
         effective = max(requested, min_interval, config.MIN_INTERVAL_SECONDS)
-        return Budget(total, min_interval, requested, effective, total * 86400 // max(effective, 1))
+        return Budget(total, min_interval, requested, effective, total * 86400 // max(effective, 1) + sum(extra.values()))
 
     def budget(self) -> Budget:
         """Riepilogo delle fonti con quota (eBay), come se fossero un gruppo unico."""
@@ -192,7 +430,9 @@ class Monitor:
 
     def group_budget(self, group: str) -> Budget:
         fixed, share = group_settings(group)
-        requested = fixed if fixed else self.store.interval
+        requested = self.store.group_interval(group) or fixed or self.store.interval
+        if fixed:
+            requested = max(requested, fixed)  # il ritmo in config.py è il più veloce ammesso per quel sito
         return self._make_budget(self.active_sources(group), requested, share)
 
     async def run_forever(self):
@@ -264,18 +504,29 @@ class Monitor:
             stats.skipped_reason = "nessuna parola da monitorare"
             return
         now = time.time()
-        ready = []
+        ready, words = [], {}
         for src in self.active_sources(group):
+            words[src.id] = self.keywords_for(src, keywords)
+            if not words[src.id]:
+                # Alcune fonti ricordano cosa c'era per ogni parola: un ricordo vecchio farebbe sembrare tutto nuovo.
+                forget = getattr(src, "_forget", None)
+                if forget:
+                    forget([])
+                continue
             if self.is_paused_by_quota(src, now):
                 continue
             if self.health[src.id].next_try > now:
                 continue
             ready.append(src)
+        if words and not any(words.values()):
+            stats.skipped_reason = "nessuna parola per questa fonte"
+            return
         if not ready:
             stats.skipped_reason = "nessuna fonte disponibile in questo momento"
             return
 
-        results = await asyncio.gather(*(self._fetch(src, keywords, stats) for src in ready))
+        results = await asyncio.gather(*(self._fetch(src, words[src.id], stats) for src in ready))
+        results += await asyncio.gather(*(self._fetch_extra(src, keywords, stats) for src in ready))
         listings = [item for batch in results for item in batch]
         stats.fetched = len(listings)
         self.store.add_api_calls(stats.quota_requests)
@@ -284,8 +535,11 @@ class Monitor:
             log.info("Pausa arrivata durante il controllo: %d annunci letti non notificati", stats.fetched)
             return
 
-        async with self._lock:
+        await self._turn.acquire(group)
+        try:
             matches = await self._process(listings, keywords, stats)
+        finally:
+            self._turn.release()
         for src in ready:
             health = self.health[src.id]
             if health.failures == 0 and health.last_ok >= stats.started_at:
@@ -325,6 +579,7 @@ class Monitor:
     async def _on_failure(self, src: Source, exc: Exception):
         health = self.health[src.id]
         health.failures += 1
+        health.blocked_status = 0
         health.last_error = f"{type(exc).__name__}: {exc}"[:300]
         base = self.group_budget(source_group(src)).effective
         backoff = min(base * 2 ** (health.failures - 1), config.MAX_BACKOFF_SECONDS)
@@ -339,6 +594,8 @@ class Monitor:
         group = getattr(src, "quota_group", None) or src.id
         already = self.quota_pause_until.get(group, 0) > time.time()
         self.quota_pause_until[group] = time.time() + pause
+        if not getattr(src, "quota_group", None):
+            self.health[src.id].blocked_status = exc.status
         log.warning("%s: limite raggiunto o accesso bloccato, pausa di %d s (%s)", group, pause, exc)
         if not already:
             if getattr(src, "quota_group", None):
@@ -355,7 +612,7 @@ class Monitor:
             return
         now = time.time()
         matcher = self._current_matcher()
-        for row in due:
+        for row in self._by_priority(due, lambda r: r["listing"].source):
             if self._halted():
                 return
             item = row["listing"]
@@ -363,7 +620,7 @@ class Monitor:
                 log.warning("Notifica abbandonata dopo 24 ore di tentativi: %s", item.title)
                 self.store.outbox_remove(item.item_key)
                 continue
-            kw = matcher.match(item.title)
+            kw = matcher.match_item(item)
             if kw is None:
                 self.store.outbox_remove(item.item_key)
                 continue
@@ -378,13 +635,19 @@ class Monitor:
 
     async def _process(self, listings: list, keywords: list, stats: CycleStats):
         await self._flush_outbox(stats)
-        matcher = Matcher(keywords, [term for _, term in self.store.excludes()])
-        by_title: dict = {}
+        matcher = self._matcher(keywords)
+        found: dict = {}
+
+        def any_price(item):
+            """La parola trovata senza guardare il prezzo. Lo stesso titolo torna spesso: si calcola una volta."""
+            key = (self.unit_of(item.source), item.title, item.text, item.context)
+            if key not in found:
+                found[key] = matcher.match_item(item, any_price=True)
+            return found[key]
+
         matches_by_source: dict = {}
         for item in listings:
-            if item.title not in by_title:
-                by_title[item.title] = matcher.match(item.title)
-            if by_title[item.title] is not None:
+            if any_price(item) is not None:
                 matches_by_source[item.source] = matches_by_source.get(item.source, 0) + 1
         best: dict = {}
         for item in listings:
@@ -398,7 +661,7 @@ class Monitor:
         window_start = now - config.CROSS_MARKET_WINDOW_DAYS * 86400
         backlog = []
         for kind, item, _, extra in self.backlog:
-            kw = matcher.match(item.title)
+            kw = matcher.match_item(item)
             if kw is None or (kind == "new" and self.store.get_seen(item.item_key) is not None):
                 continue
             backlog.append((kind, item, kw, extra))
@@ -407,23 +670,30 @@ class Monitor:
         outbox = []
 
         for item in ordered:
-            kw = by_title[item.title]
-            if kw is None:
+            found_kw = any_price(item)
+            if found_kw is None:
                 continue
             stats.matched += 1
+            kw = matcher.match_item(item)  # None se il prezzo è fuori dai limiti della parola
             if item.item_key in queued:
                 continue
             row = self.store.get_seen(item.item_key)
             if row is not None:
-                if self._is_price_drop(row, item):
+                if kw is not None and self._is_price_drop(row, item):
                     outbox.append(("drop", item, kw, row))
                 elif now - row["last_seen"] > TOUCH_EVERY_SECONDS:
                     self.store.touch_seen(row, item)
                 continue
+            w = kw or found_kw
+            since = max(w.created_at, w.since)
             if (not config.NOTIFY_OLD_LISTINGS and item.created_at
-                    and item.created_at.timestamp() < max(kw.created_at - lookback, self.catchup_floor)):
+                    and item.created_at.timestamp() < max(since - lookback, self._floor_for(item.source))):
                 continue
             fp = fingerprint(item.seller, item.title)
+            if kw is None:
+                # Ricordato in silenzio: se il prezzo scende dentro i limiti, si avvisa allora.
+                self.store.insert_seen(item, fp, w.term, dup_of=OUT_OF_PRICE)
+                continue
             if config.CROSS_MARKET_DEDUP and item.seller:
                 if fp in cycle_fps:
                     stats.duplicates += 1
@@ -437,7 +707,7 @@ class Monitor:
             cycle_fps.add(fp)
             outbox.append(("new", item, kw, fp))
 
-        outbox = backlog + outbox
+        outbox = self._by_priority(backlog + outbox, lambda entry: entry[1].source)
         limit = config.MAX_NOTIFICATIONS_PER_CYCLE
         if limit:
             self.backlog = outbox[limit:][: config.MAX_BACKLOG]
@@ -456,7 +726,7 @@ class Monitor:
                 log.info("Pausa: %d notifiche non inviate, partiranno quando riprende il monitoraggio",
                          len(outbox) - position)
                 break
-            kw = self._current_matcher().match(item.title)
+            kw = self._current_matcher().match_item(item)
             if kw is None:
                 dropped += 1
                 continue
@@ -469,6 +739,8 @@ class Monitor:
             else:
                 sent = await self.notifier.send_listing(item, kw.term, old_price=extra["price"])
                 self.store.touch_seen(extra, item, new_price=item.price)
+                if extra["dup_of"]:
+                    self.store.now_notified(item.item_key, kw.term)
                 if not sent:
                     self.store.outbox_add("drop", item, kw.term, old_price=extra["price"])
             if sent:
@@ -478,13 +750,17 @@ class Monitor:
         return matches_by_source
 
     def _current_matcher(self) -> Matcher:
-        return Matcher(self.store.keywords(), [term for _, term in self.store.excludes()])
+        return self._matcher(self.store.keywords())
+
+    def _matcher(self, keywords: list) -> Matcher:
+        return Matcher(keywords, [term for _, term in self.store.excludes()], self.unit_of,
+                       config.SALE_WORDS, config.SALE_UNITS)
 
     @staticmethod
     def _is_price_drop(row, item) -> bool:
         if config.ON_LISTING_CHANGE != "price_drop":
             return False
-        if item.is_auction or item.price is None or row["price"] is None or row["dup_of"]:
+        if item.is_auction or item.price is None or row["price"] is None or row["dup_of"] not in (None, OUT_OF_PRICE):
             return False
         if item.source != row["source"] or item.currency != row["currency"]:
             return False

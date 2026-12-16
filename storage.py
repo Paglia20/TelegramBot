@@ -1,5 +1,7 @@
 import dataclasses
+import hashlib
 import json
+import logging
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -11,6 +13,8 @@ from matching import normalize
 from models import Keyword, Listing
 
 LEGACY_MARKETS = ("EBAY_IT", "EBAY_DE", "EBAY_CH", "EBAY_FR", "EBAY_BE", "EBAY_NL", "EBAY_US")
+
+log = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -24,6 +28,12 @@ CREATE TABLE IF NOT EXISTS keywords (
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS excludes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    term TEXT NOT NULL,
+    norm TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS always (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     term TEXT NOT NULL,
     norm TEXT NOT NULL UNIQUE,
@@ -62,6 +72,12 @@ CREATE TABLE IF NOT EXISTS invites (
     expires_at REAL NOT NULL,
     created_by INTEGER
 );
+CREATE TABLE IF NOT EXISTS saved (
+    user_id INTEGER NOT NULL,
+    item_key TEXT NOT NULL,
+    saved_at REAL NOT NULL,
+    PRIMARY KEY (user_id, item_key)
+);
 CREATE TABLE IF NOT EXISTS outbox (
     item_key TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -80,9 +96,22 @@ CREATE TABLE IF NOT EXISTS api_usage (
 """
 
 
+# Valore di dup_of per gli annunci fuori dai limiti di prezzo: ricordati, ma mai notificati né mostrati.
+OUT_OF_PRICE = "prezzo"
+# Valore di dup_of per gli annunci svuotati da Clear Database: resta solo il codice, per non rimandarli.
+CLEARED = "svuotato"
+BACKUPS_KEPT = 3
+
+
+def item_code(item_key: str) -> str:
+    """Codice corto di un annuncio per i pulsanti: Telegram accetta al massimo 64 byte."""
+    return hashlib.sha256(item_key.encode()).hexdigest()[:16]
+
+
 class Storage:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
         self.db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -91,6 +120,19 @@ class Storage:
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(seen)")}
         if "image" not in columns:
             self.db.execute("ALTER TABLE seen ADD COLUMN image TEXT")
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(keywords)")}
+        for name, kind in (("sources", "TEXT"), ("since", "REAL"), ("price_min", "REAL"), ("price_max", "REAL")):
+            if name not in columns:
+                self.db.execute(f"ALTER TABLE keywords ADD COLUMN {name} {kind}")
+        if not self._get("always_ready", False):  # prima volta: lista già pronta, poi decide l'utente
+            # Per poche ore del 16/12/2026 questa tabella conteneva le parole del filtro di vendita.
+            for term in config.SALE_WORDS:
+                self._remove_term("always", term)
+            for term in config.ALWAYS_WORDS:
+                self._add_term("always", term)
+            self._set("always_units", None)
+            self._set("always_ready", True)
+        self.db.create_function("item_code", 1, item_code, deterministic=True)
 
     def close(self):
         self.db.close()
@@ -112,7 +154,33 @@ class Storage:
 
     @interval.setter
     def interval(self, seconds: int):
+        """Timer generale (/timer): vale per eBay e sostituisce le scelte fatte sui singoli gruppi eBay."""
         self._set("interval", int(seconds))
+        kept = {g: s for g, s in self._get("group_intervals", {}).items() if g in config.GROUP_INTERVALS}
+        self._set("group_intervals", kept)
+
+    def group_interval(self, group: str) -> Optional[int]:
+        """Frequenza scelta dall'utente per un gruppo di fonti, None se non l'ha cambiata."""
+        return self._get("group_intervals", {}).get(group)
+
+    def group_memory(self, group: str) -> list:
+        """Fonti che erano accese quando il gruppo è stato spento tutto insieme."""
+        return self._get("group_memory", {}).get(group, [])
+
+    def remember_group(self, group: str, source_ids: list):
+        self._set("group_memory", {**self._get("group_memory", {}), group: source_ids})
+
+    def set_group_interval(self, group: str, seconds: int):
+        self._set("group_intervals", {**self._get("group_intervals", {}), group: int(seconds)})
+
+    @property
+    def source_order(self) -> list:
+        """Priorità delle fonti scelta dall'utente. Vuota = ordine di config.SOURCE_PRIORITY."""
+        return self._get("source_order", [])
+
+    @source_order.setter
+    def source_order(self, units: list):
+        self._set("source_order", list(units))
 
     @property
     def last_active(self) -> float:
@@ -183,15 +251,35 @@ class Storage:
             self.db.execute(f"DELETE FROM {table} WHERE norm=?", (norm,))
         return row["term"] if row else None
 
-    def add_keyword(self, term: str) -> bool:
-        return self._add_term("keywords", term)
+    def add_keyword(self, term: str, units: Optional[list] = None) -> bool:
+        added = self._add_term("keywords", term)
+        if added and units:
+            self.db.execute("UPDATE keywords SET sources=? WHERE norm=?", (json.dumps(units), normalize(term)))
+        return added
+
+    def keyword(self, keyword_id: int) -> Optional[Keyword]:
+        return next((k for k in self.keywords() if k.id == keyword_id), None)
+
+    def set_keyword_units(self, keyword_id: int, units: Optional[list]):
+        """Dove cercare una parola. units vuoto o None = tutte le fonti."""
+        old, units = self.keyword(keyword_id), list(units or []) or None
+        if old is None:
+            return
+        wider = old.units is not None and (units is None or set(units) - set(old.units))
+        self.db.execute("UPDATE keywords SET sources=?, since=? WHERE id=?",
+                        (json.dumps(units) if units else None, time.time() if wider else old.since, keyword_id))
+
+    def set_keyword_prices(self, keyword_id: int, price_min: Optional[float], price_max: Optional[float]):
+        self.db.execute("UPDATE keywords SET price_min=?, price_max=? WHERE id=?", (price_min, price_max, keyword_id))
 
     def remove_keyword(self, term_or_id) -> Optional[str]:
         return self._remove_term("keywords", term_or_id)
 
     def keywords(self) -> list:
-        rows = self.db.execute("SELECT id, term, norm, created_at FROM keywords ORDER BY id").fetchall()
-        return [Keyword(r["id"], r["term"], r["norm"], r["created_at"]) for r in rows]
+        rows = self.db.execute("SELECT * FROM keywords ORDER BY id").fetchall()
+        return [Keyword(r["id"], r["term"], r["norm"], r["created_at"],
+                        tuple(json.loads(r["sources"])) if r["sources"] else None, r["since"] or 0.0,
+                        r["price_min"], r["price_max"]) for r in rows]
 
     def add_exclude(self, term: str) -> bool:
         return self._add_term("excludes", term)
@@ -202,13 +290,33 @@ class Storage:
     def excludes(self) -> list:
         return [(r["id"], r["term"]) for r in self.db.execute("SELECT id, term FROM excludes ORDER BY id")]
 
+    # Parole perenni: ricerche in più, "parola chiave + perenne", nelle fonti scelte.
+
+    def always(self) -> list:
+        return [(r["id"], r["term"]) for r in self.db.execute("SELECT id, term FROM always ORDER BY id")]
+
+    def add_always(self, term: str) -> bool:
+        return self._add_term("always", term)
+
+    def remove_always(self, term_or_id) -> Optional[str]:
+        return self._remove_term("always", term_or_id)
+
+    @property
+    def always_units(self) -> Optional[list]:
+        """Fonti in cui fare le ricerche in più. None = tutte, vuota = nessuna."""
+        return self._get("always_units", None)
+
+    @always_units.setter
+    def always_units(self, units: Optional[list]):
+        self._set("always_units", None if units is None else list(units))
+
     def get_seen(self, item_key: str):
         return self.db.execute("SELECT * FROM seen WHERE item_key=?", (item_key,)).fetchone()
 
     def find_fingerprint(self, fp: str, since: float) -> Optional[str]:
         row = self.db.execute(
-            "SELECT item_key FROM seen WHERE fingerprint=? AND first_seen>=? LIMIT 1", (fp, since)
-        ).fetchone()
+            "SELECT item_key FROM seen WHERE fingerprint=? AND first_seen>=? AND dup_of IS NOT ? LIMIT 1",
+            (fp, since, OUT_OF_PRICE)).fetchone()
         return row["item_key"] if row else None
 
     def insert_seen(self, listing: Listing, fp: str, keyword: str, dup_of: Optional[str] = None):
@@ -232,12 +340,91 @@ class Storage:
             (",".join(sorted(markets)), time.time(), price, row["item_key"]),
         )
 
+    def now_notified(self, item_key: str, keyword: str):
+        """Un annuncio prima fuori prezzo è rientrato nei limiti ed è stato notificato."""
+        self.db.execute("UPDATE seen SET dup_of=NULL, keyword=?, first_seen=? WHERE item_key=? AND dup_of=?",
+                        (keyword, time.time(), item_key, OUT_OF_PRICE))
+
     def prune_seen(self, days: int) -> int:
+        """Toglie gli annunci vecchi dallo storico. Quelli salvati restano."""
         cutoff = time.time() - days * 86400
-        return self.db.execute("DELETE FROM seen WHERE last_seen<?", (cutoff,)).rowcount
+        return self.db.execute(
+            "DELETE FROM seen WHERE last_seen<? AND item_key NOT IN (SELECT item_key FROM saved)", (cutoff,)).rowcount
+
+    # Annunci salvati: ogni persona ha i suoi.
+
+    def find_item(self, code: str):
+        """Annuncio dal codice corto di un pulsante, None se non è più nello storico."""
+        return self.db.execute("SELECT * FROM seen WHERE item_code(item_key)=? AND dup_of IS NOT ?",
+                               (code, CLEARED)).fetchone()
+
+    def is_saved(self, user_id: int, item_key: str) -> bool:
+        return self.db.execute("SELECT 1 FROM saved WHERE user_id=? AND item_key=?",
+                               (user_id, item_key)).fetchone() is not None
+
+    def set_saved(self, user_id: int, item_key: str, saved: bool):
+        if saved:
+            self.db.execute("INSERT OR IGNORE INTO saved(user_id, item_key, saved_at) VALUES(?,?,?)",
+                            (user_id, item_key, time.time()))
+        else:
+            self.db.execute("DELETE FROM saved WHERE user_id=? AND item_key=?", (user_id, item_key))
+
+    def saved_count(self, user_id: int) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM saved WHERE user_id=?", (user_id,)).fetchone()[0]
 
     def seen_count(self) -> int:
-        return self.db.execute("SELECT COUNT(*) FROM seen").fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ?", (CLEARED,)).fetchone()[0]
+
+    # Clear Database.
+
+    def size_bytes(self) -> int:
+        pages, size = (self.db.execute(f"PRAGMA {name}").fetchone()[0] for name in ("page_count", "page_size"))
+        return pages * size
+
+    def clearable_count(self) -> int:
+        """Annunci che Clear Database cancellerebbe: tutti tranne quelli salvati da qualcuno."""
+        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ? "
+                               "AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED,)).fetchone()[0]
+
+    def backup(self) -> Path:
+        """Copia completa del database nella cartella backup, accanto all'originale. Tiene le ultime copie."""
+        folder = self.path.parent / "backup"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        target = folder / f"{self.path.stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+        target.touch(mode=0o600)
+        try:
+            copy = sqlite3.connect(str(target))
+            try:
+                self.db.backup(copy)
+                if copy.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("la copia di sicurezza non è leggibile")
+            finally:
+                copy.close()
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        for old in sorted(folder.glob(f"{self.path.stem}-[0-9]*.db"))[:-BACKUPS_KEPT]:
+            old.unlink(missing_ok=True)
+        return target
+
+    def clear_history(self) -> int:
+        """Svuota lo storico degli annunci, dopo un backup. Parole, salvati, persone e impostazioni restano.
+
+        Di ogni annuncio resta il codice: cancellandolo del tutto, quelli ancora online sembrerebbero nuovi e
+        arriverebbero di nuovo tutti insieme. Anche i codici spariscono dopo SEEN_RETENTION_DAYS giorni.
+        Se il backup non riesce solleva un errore e non cancella niente.
+        """
+        if not self.clearable_count():
+            return 0
+        self.backup()
+        removed = self.db.execute(
+            "UPDATE seen SET title='', url='', image=NULL, price=NULL, currency=NULL, keyword='', dup_of=? "
+            "WHERE dup_of IS NOT ? AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED, CLEARED)).rowcount
+        try:
+            self.db.execute("VACUUM")  # restituisce lo spazio al disco
+        except sqlite3.Error as exc:
+            log.warning("Storico svuotato, ma lo spazio non è stato liberato: %s", exc)
+        return removed
 
     def recent_notified(self, limit: int = 20) -> list:
         rows = self.db.execute(
@@ -247,12 +434,51 @@ class Storage:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def search_notified(self, keyword: Optional[str] = None, sources: Optional[list] = None,
+                        price_min: Optional[float] = None, price_max: Optional[float] = None, limit: int = 50,
+                        user_id: int = 0, only_saved: bool = False):
+        """(totale, annunci più recenti) che rispettano i filtri. I prezzi si confrontano in euro.
+
+        user_id: di chi sono i salvataggi (campo "saved"). only_saved: solo i suoi salvati, dall'ultimo salvato.
+        """
+        rates = [(c, r) for c, r in config.EURO_RATES.items()]
+        euro = "price / CASE COALESCE(currency, 'EUR') " + "WHEN ? THEN ? " * len(rates) + "END"
+        euro_args = [x for pair in rates for x in pair]
+        where, args = (["saved_at IS NOT NULL"] if only_saved else ["dup_of IS NULL"]), []
+        if keyword is not None:
+            where.append("keyword = ?")
+            args.append(keyword)
+        if sources is not None:
+            where.append(f"source IN ({','.join('?' * len(sources))})")
+            args += sources
+        if price_min is not None:
+            where.append("euro >= ?")
+            args.append(price_min)
+        if price_max is not None:
+            where.append("euro <= ?")
+            args.append(price_max)
+        query = (f"FROM (SELECT seen.*, saved_at, {euro} AS euro FROM seen LEFT JOIN saved "
+                 f"ON saved.item_key = seen.item_key AND user_id = ?) WHERE {' AND '.join(where)}")
+        args = [*euro_args, user_id, *args]
+        total = self.db.execute(f"SELECT COUNT(*) {query}", args).fetchone()[0]
+        rows = self.db.execute(
+            "SELECT item_code(item_key) AS code, title, price, currency, euro, url, source, keyword, first_seen, "
+            f"image, saved_at IS NOT NULL AS saved {query} "
+            f"ORDER BY {'saved_at' if only_saved else 'first_seen'} DESC LIMIT ?", [*args, limit]).fetchall()
+        return total, [dict(r) for r in rows]
+
+    def notified_filters(self) -> tuple:
+        """(parole, fonti) che hanno almeno un annuncio nello storico."""
+        def values(column):
+            return [r[0] for r in self.db.execute(f"SELECT DISTINCT {column} FROM seen WHERE dup_of IS NULL")]
+        return values("keyword"), values("source")
+
     def notification_stats(self, since: float) -> dict:
         row = self.db.execute(
             "SELECT "
             "SUM(CASE WHEN dup_of IS NULL THEN 1 ELSE 0 END) AS notified_total, "
             "SUM(CASE WHEN dup_of IS NULL AND first_seen >= ? THEN 1 ELSE 0 END) AS notified_today, "
-            "SUM(CASE WHEN dup_of IS NOT NULL AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
+            "SUM(CASE WHEN dup_of IS NOT NULL AND dup_of NOT IN ('prezzo', 'svuotato') AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
             "FROM seen",
             (since, since),
         ).fetchone()

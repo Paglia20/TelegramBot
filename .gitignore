@@ -13,3 +13,6 @@ logs/
 # pagine salvate a mano per le prove
 gumtree_*.html
 *.bak
+
+# copie di sicurezza del database
+backup/

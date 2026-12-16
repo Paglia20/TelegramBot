@@ -86,6 +86,17 @@ class LocalAccessTest(DashboardTestCase):
         self.assertEqual(c.delete("/api/keywords/999", headers=JSON).status_code, 404)
         self.assertEqual(c.delete("/api/keywords/abc", headers=JSON).status_code, 404)
 
+    def test_always(self):
+        c = self.client()
+        c.post("/api/always", json={"terms": "jantes, wheels"}, headers=JSON)
+        status = c.get("/api/status").json()
+        self.assertEqual([x["term"] for x in status["always"]][-2:], ["jantes", "wheels"])
+        self.assertEqual(c.delete(f"/api/always/{status['always'][0]['id']}", headers=JSON).status_code, 200)
+        self.assertEqual(len(self.store.always()), len(status["always"]) - 1)
+        for sources, code, expected in (([], 200, []), (["ebay"], 200, ["ebay"]), (["boh"], 400, ["ebay"]), (None, 200, None)):
+            self.assertEqual(c.post("/api/always/where", json={"sources": sources}, headers=JSON).status_code, code)
+            self.assertEqual(self.store.always_units, expected)
+
     def test_excludes(self):
         c = self.client()
         c.post("/api/excludes", json={"terms": "cover, custodia"}, headers=JSON)
@@ -124,6 +135,63 @@ class LocalAccessTest(DashboardTestCase):
         markets = {m["id"]: m for m in self.client().get("/api/status").json()["markets"]}
         self.assertEqual(markets["EBAY_IT"]["last_matches"], 7)
         self.assertEqual(markets["EBAY_IT"]["state"], "ok")
+
+    def test_blocked_site_is_explicit_in_status(self):
+        self.monitor.sources["EBAY_IT"].quota_group = None
+        self.monitor.health["EBAY_IT"].blocked_status = 403
+        self.monitor.quota_pause_until["EBAY_IT"] = time.time() + 600
+        markets = {m["id"]: m for m in self.client().get("/api/status").json()["markets"]}
+        self.assertEqual(markets["EBAY_IT"]["state"], "blocked")
+        self.assertEqual(markets["EBAY_IT"]["blocked_status"], 403)
+        self.assertGreater(markets["EBAY_IT"]["retry_at"], time.time() + 500)
+        self.assertNotEqual(markets["EBAY_DE"]["state"], "blocked")
+
+    def test_groups_have_their_own_rhythm_and_next_check(self):
+        for mid, src in self.monitor.sources.items():
+            src.group = "ebay_fast" if mid == "EBAY_IT" else "ebay_slow"
+        site = self.monitor.sources["EBAY_DE"]
+        site.group, site.quota_group = "subito", None
+        self.store.add_keyword("x")
+        self.store.toggle_market("EBAY_FR")
+        soon = time.time() + 42
+        self.monitor.next_cycle_by_group["subito"] = soon
+        status = self.client().get("/api/status").json()
+        groups = {g["id"]: g for g in status["groups"]}
+        self.assertEqual(groups["subito"]["markets"], ["EBAY_DE"])
+        self.assertEqual(groups["subito"]["effective"], config.GROUP_INTERVALS["subito"])
+        self.assertEqual(groups["subito"]["next_cycle_at"], soon)
+        self.assertFalse(groups["subito"]["ebay"])
+        self.assertTrue(groups["ebay_fast"]["ebay"])
+        self.assertIsNone(groups["ebay_fast"]["next_cycle_at"])
+        self.assertEqual(groups["ebay_slow"]["enabled"], len(groups["ebay_slow"]["markets"]) - 1)
+        self.assertEqual(status["interval"]["daily_forecast"],
+                         groups["ebay_fast"]["daily_calls"] + groups["ebay_slow"]["daily_calls"])
+
+    def test_group_controls(self):
+        for mid, src in self.monitor.sources.items():
+            src.group = "ebay_slow" if mid == "EBAY_US" else "ebay_fast"
+        self.monitor.sources["EBAY_DE"].group = "subito"
+        c = self.client()
+        woken = []
+        self.monitor.trigger = lambda group=None: woken.append(group)
+        self.assertEqual(c.post("/api/groups/subito", json={"seconds": 5}, headers=JSON).status_code, 200)
+        self.assertEqual(self.monitor.group_budget("subito").requested, config.GROUP_INTERVALS["subito"])
+        c.post("/api/groups/subito", json={"seconds": 600}, headers=JSON)
+        self.assertEqual(self.monitor.group_budget("subito").effective, 600)
+        c.post("/api/groups/ebay_fast", json={"enabled": False}, headers=JSON)
+        self.assertEqual({s.id for s in self.monitor.active_sources()}, {"EBAY_DE", "EBAY_US"})
+        c.post("/api/groups/ebay_slow/run", json={}, headers=JSON)
+        self.assertEqual(woken, ["subito", "subito", "ebay_slow"])
+        self.assertEqual(c.post("/api/groups/nope", json={"seconds": 60}, headers=JSON).status_code, 404)
+        self.assertEqual(c.post("/api/groups/nope/run", json={}, headers=JSON).status_code, 404)
+        self.assertEqual(c.post("/api/groups/subito", json={"seconds": "x"}, headers=JSON).status_code, 400)
+
+    def test_timer_replaces_ebay_choices_but_not_sites(self):
+        self.store.set_group_interval("ebay_fast", 900)
+        self.store.set_group_interval("subito", 600)
+        self.store.interval = 120
+        self.assertIsNone(self.store.group_interval("ebay_fast"))
+        self.assertEqual(self.store.group_interval("subito"), 600)
 
     def fake_quota(self, remaining=4000, reset=None):
         calls = []
@@ -166,6 +234,17 @@ class LocalAccessTest(DashboardTestCase):
             time.sleep(0.3)
             c.get("/api/status")
         self.assertEqual(len(calls), 2)
+
+    def test_slow_ebay_does_not_hold_the_page(self):
+        async def slow(auth):
+            await asyncio.sleep(30)
+
+        self.dashboard.auth = object()
+        with mock.patch("dashboard.get_rate_limits", slow):
+            started = time.monotonic()
+            quota = self.client().get("/api/status").json()["quota"]
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(quota["source"], "stima locale")
 
     def test_failed_quota_reading_keeps_the_last_good_value(self):
         calls, patcher = self.fake_quota(remaining=4200)
@@ -274,7 +353,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             r = await client.get(f"http://127.0.0.1:{self.port}/api/status")
         self.assertEqual(r.status_code, 200)
         await d.stop()
-        self.assertTrue(d._task.done())
+        self.assertTrue(d._running[1].done())
 
     async def test_busy_port_raises_oserror(self):
         with socket.socket() as busy:

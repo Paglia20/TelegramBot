@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monitor</title>
+<script id="sdk" async src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="lock" class="lock"><div><h1 id="lock-title">Accesso in corso</h1><p id="lock-text">Un momento.</p></div></div>
+
+<div id="app" hidden>
+  <header>
+    <div class="state"><span id="dot" class="dot"></span><div><strong id="state"></strong><small id="sub"></small></div></div>
+    <button id="pause" class="btn" type="button"></button>
+  </header>
+
+  <main>
+    <section data-tab="sources">
+      <div id="notice"></div>
+      <div id="sources"></div>
+      <button id="run" class="btn wide" type="button">Controlla tutto adesso</button>
+      <p id="unavailable" class="hint"></p>
+    </section>
+
+    <section data-tab="priority" hidden>
+      <h2>Priorità</h2>
+      <p class="hint">La prima è la più importante: se più fonti hanno annunci pronti insieme, parte lei. Trascina le righe dalla maniglia a destra, oppure usa le frecce.</p>
+      <ol id="priority" class="list"></ol>
+      <button id="reset" class="btn wide" type="button">Torna all'ordine iniziale</button>
+    </section>
+
+    <section data-tab="words" hidden>
+      <h2>Parole cercate</h2>
+      <form id="kw-form" class="add"><input id="kw" autocomplete="off" maxlength="300" placeholder="Es. ferrari f40, lego technic" aria-label="Parole da cercare"><button class="btn primary">Aggiungi</button></form>
+      <button id="kw-where" class="where" type="button"></button>
+      <ul id="keywords" class="list"></ul>
+      <h2>Parole perenni</h2>
+      <p class="hint">Aggiungono ricerche, non filtrano niente. Con “ferrari f40” e la perenne “parts” cerco sia “ferrari f40” sia “ferrari f40 parts”.</p>
+      <form id="al-form" class="add"><input id="al" autocomplete="off" maxlength="300" placeholder="Es. parts, car" aria-label="Parole perenni da aggiungere"><button class="btn primary">Aggiungi</button></form>
+      <button id="al-where" class="where" type="button"></button>
+      <p class="hint" id="al-text"></p>
+      <details><summary><span>Elenco</span><small id="al-count"></small></summary><ul id="always" class="list"></ul></details>
+      <h2>Parole escluse</h2>
+      <p class="hint">Un annuncio con una di queste parole nel titolo viene ignorato.</p>
+      <form id="ex-form" class="add"><input id="ex" autocomplete="off" maxlength="300" placeholder="Es. cover, custodia" aria-label="Parole da escludere"><button class="btn primary">Escludi</button></form>
+      <ul id="excludes" class="list"></ul>
+    </section>
+
+    <section data-tab="ads" hidden>
+      <h2>Annunci</h2>
+      <div class="tabs" role="group" aria-label="Quali annunci"><button id="ads-all" type="button" aria-pressed="true">Tutti</button><button id="ads-saved" type="button" aria-pressed="false">Salvati</button></div>
+      <form id="filters" class="filters">
+        <label>Parola<select id="f-keyword"></select></label>
+        <label>Fonte<select id="f-source"></select></label>
+        <label>Prezzo da (€)<input id="f-min" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></label>
+        <label>Prezzo fino a (€)<input id="f-max" type="number" inputmode="decimal" min="0" step="any" placeholder="nessun limite"></label>
+      </form>
+      <div class="found"><small id="ads-count" role="status"></small><button id="f-clear" class="link" type="button" hidden>Togli filtri</button></div>
+      <ul id="ads" class="list"></ul>
+      <button id="ads-more" class="btn wide" type="button" hidden>Mostra altri</button>
+    </section>
+
+    <section data-tab="more" hidden>
+      <h2>Oggi</h2>
+      <ul id="stats" class="list"></ul>
+      <h2>Avvisi ed errori</h2>
+      <ul id="events" class="list"></ul>
+      <div id="people-box" hidden>
+        <h2>Persone collegate</h2>
+        <ul id="people" class="list"></ul>
+        <button id="invite" class="btn wide" type="button">Invita una persona</button>
+        <div id="invite-box" class="card" hidden><p class="hint" id="invite-text"></p><input id="invite-link" readonly aria-label="Link d'invito"><button id="invite-copy" class="btn wide" type="button">Copia il link</button></div>
+      </div>
+      <div id="clear-box" hidden>
+        <h2>Database</h2>
+        <p class="hint">Svuota lo storico degli annunci. Parole, salvati, persone e impostazioni restano. Gli annunci già visti non ti arrivano di nuovo.</p>
+        <button id="clear" class="btn wide danger" type="button">Clear Database</button>
+      </div>
+    </section>
+  </main>
+
+  <nav>
+    <button type="button" data-go="sources">Fonti</button>
+    <button type="button" data-go="priority">Priorità</button>
+    <button type="button" data-go="words">Parole</button>
+    <button type="button" data-go="ads">Annunci</button>
+    <button type="button" data-go="more">Altro</button>
+  </nav>
+</div>
+
+<div id="backdrop" hidden></div>
+<div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <div class="sheet-head"><h2 id="sheet-title"></h2><button id="sheet-close" class="btn" type="button">Chiudi</button></div>
+  <div id="sheet-body"></div>
+</div>
+<div id="toast" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>
