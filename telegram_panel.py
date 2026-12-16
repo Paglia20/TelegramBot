@@ -21,6 +21,7 @@ BTN = InlineKeyboardButton
 BACK = [BTN("Indietro", callback_data="m")]
 MAX_TEXT = 3900  # Telegram rifiuta i messaggi oltre 4096 caratteri
 PER_PAGE = 6  # fonti o parole per schermata, per non riempire il telefono di pulsanti
+CLEAR_CONFIRM_SECONDS = 120
 GREEN, YELLOW, RED, OFF, BLUE = "\U0001F7E2", "\U0001F7E1", "\U0001F534", "\u26AA", "\U0001F535"
 STATE_DOTS = {"ok": GREEN, "waiting": YELLOW, "error": RED, "blocked": RED, "quota": RED, "disabled": OFF, "idle": BLUE}
 FREQUENCIES = [60, 120, 300, 600, 900, 1800, 3600]
@@ -230,13 +231,32 @@ def view_more(ctx):
             "<b>Frequenze</b>: ogni quanto viene controllata ogni fonte.\n"
             "<b>Avvisi</b>: gli ultimi errori.\n"
             "<b>Stato completo</b>: ogni fonte e ogni mercato, in dettaglio.\n\n"
-            f"Chiamate eBay oggi: {store.api_calls_today()} su {config.EBAY_DAILY_CALL_LIMIT}")
+            f"Chiamate eBay oggi: {store.api_calls_today()} su {config.EBAY_DAILY_CALL_LIMIT}\n"
+            f"Database: {store.seen_count()} annunci, {store.size_bytes() / 1e6:.1f} MB")
     kb = [
         [BTN("Controlla tutto", callback_data="run"), BTN("Frequenze", callback_data="t")],
         [BTN("Avvisi", callback_data="ev"), BTN("Stato completo", callback_data="s")],
-        [BTN("Persone", callback_data="u"), *BACK],
+        [BTN("Persone", callback_data="u"), BTN("Clear Database", callback_data="cx")],
+        BACK,
     ]
     return text, InlineKeyboardMarkup(kb)
+
+
+def view_clear(ctx, last_step: bool = False):
+    """Clear Database, in due conferme. Il secondo pulsante scade dopo CLEAR_CONFIRM_SECONDS."""
+    count = _store(ctx).clearable_count()
+    if not count:
+        return ("<b>Clear Database</b>\n\nLo storico è già vuoto: non c'è niente da cancellare.",
+                InlineKeyboardMarkup([[BTN("Indietro", callback_data="x")]]))
+    if last_step:
+        return (f"<b>Ultima conferma</b>\n\nCancello {count} annunci dallo storico?",
+                InlineKeyboardMarkup([[BTN(f"Sì, cancella {count} annunci", callback_data=f"cx:{int(time.time())}")],
+                                      [BTN("No, torna indietro", callback_data="x")]]))
+    text = (f"<b>Clear Database</b>\n\nCancella lo storico: {count} annunci.\n\n"
+            "<b>Restano</b>: parole, parole escluse, annunci salvati, persone, frequenze e priorità.\n"
+            "<b>Non ti rimando</b> gli annunci già visti: tengo solo il loro codice. Però per quegli annunci "
+            "non ti avviserò più se il prezzo scende.\n\nPrima faccio una copia di sicurezza sul computer del bot.")
+    return text, InlineKeyboardMarkup([[BTN("Continua", callback_data="cx:ok")], [BTN("Annulla", callback_data="x")]])
 
 
 def view_sources(ctx, page: int = 0):

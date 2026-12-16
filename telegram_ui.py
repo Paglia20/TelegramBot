@@ -2,6 +2,7 @@ import hashlib
 import logging
 import re
 import secrets
+import sqlite3
 import time
 
 from telegram import (BotCommand, InlineKeyboardMarkup, MenuButtonDefault, MenuButtonWebApp, Update,
@@ -14,7 +15,8 @@ import config
 from matching import exclusion_choices, normalize, split_terms
 from monitor import group_name, source_group
 from notifier import listing_keyboard
-from telegram_panel import (BTN, _fmt_seconds, _monitor, _store, is_ebay, next_text, unit_name, view_ebay,
+from telegram_panel import (BTN, CLEAR_CONFIRM_SECONDS, _fmt_seconds, _monitor, _store, is_ebay, next_text, unit_name,
+                            view_clear, view_ebay,
                             view_events, view_excludes, view_frequency, view_group, view_keyword, view_keyword_units,
                             view_keywords, view_main,
                             view_members, view_more, view_move, view_priority, view_priority_reset, view_recent, view_saved,
@@ -538,6 +540,10 @@ def _press(ctx, action: str, value: str, owner: bool):
         return _run_now(ctx), view_main
     if action == "u":
         return ("", view_users) if owner else ("Solo il proprietario del bot può gestire le persone.", None)
+    if action == "cx":
+        if not owner:
+            return "Solo il proprietario del bot può svuotare il database.", None
+        return _press_clear(store, value)
     if action == "ud":
         return "", view_users if owner else None  # la rimozione la fa on_button
     if action == "kd" and value.isdigit():
@@ -586,6 +592,21 @@ def _press(ctx, action: str, value: str, owner: bool):
     if action in ("ka", "ea", "fc", "ui"):
         return "", None
     return "Pulsante di un vecchio messaggio: ecco il pannello aggiornato.", view_main
+
+
+def _press_clear(store, value: str):
+    """cx spiega, cx:ok chiede l'ultima conferma, cx:<ora> cancella se la conferma è recente."""
+    if not value.isdigit():
+        return "", lambda c: view_clear(c, last_step=value == "ok")
+    if not 0 <= time.time() - int(value) <= CLEAR_CONFIRM_SECONDS:
+        return "Conferma scaduta, ricomincia.", view_clear
+    try:
+        removed = store.clear_history()
+    except (OSError, sqlite3.Error) as exc:
+        log.error("Clear Database non riuscito: %s", exc)
+        return "Non riuscito: controlla lo spazio sul disco.", view_more
+    log.info("Clear Database: tolti %d annunci dallo storico", removed)
+    return f"Fatto: tolti {removed} annunci dallo storico.", view_more
 
 
 async def cmd_not_configured(update: Update, ctx: ContextTypes.DEFAULT_TYPE):

@@ -34,6 +34,7 @@ nav button[aria-current="page"] { color: var(--text); border-top-color: var(--ac
 
 .btn { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-weight: 600; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.danger { color: var(--bad); }
 .btn:disabled { opacity: .45; cursor: default; }
 .wide { width: 100%; margin: 12px 0; }
 .card { background: var(--card); border-radius: 14px; padding: 14px; }

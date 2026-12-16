@@ -310,6 +310,19 @@ class CommandsTest(MiniAppCase):
         self.assertEqual((k.units, k.price_min), (None, None))
         self.assertEqual(c.post("/api/keywords/999", json={}).status_code, 404)
 
+    def test_clear_database(self):
+        self.add_ads()
+        self.store.add_user(GUEST, "Luca")
+        owner, guest = self.login(), self.login(GUEST)
+        before = self.store.seen_count()
+        self.assertEqual(guest.post("/api/clear", json={"confirm": True}).status_code, 403)
+        self.assertEqual(owner.post("/api/clear", json={}).status_code, 400)
+        with mock.patch.object(self.store, "backup", side_effect=OSError("disco pieno")):
+            self.assertEqual(owner.post("/api/clear", json={"confirm": True}).status_code, 500)
+        self.assertEqual(self.store.seen_count(), before)
+        self.assertEqual(owner.post("/api/clear", json={"confirm": True}).json()["removed"], before)
+        self.assertEqual(self.titles(owner), [])
+
     def test_people_are_for_the_owner_only(self):
         self.store.add_user(GUEST, "Luca")
         guest, owner = self.login(GUEST), self.login()

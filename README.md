@@ -13,9 +13,10 @@ Progetto didattico per uso personale.
 5. [Le notifiche](#le-notifiche)
 6. [Parole, fonti e prezzi](#parole-fonti-e-prezzi)
 7. [Come lavora il monitor](#come-lavora-il-monitor)
-8. [Ritmo e cortesia verso i siti](#ritmo-e-cortesia-verso-i-siti)
-9. [Configurazione](#configurazione)
-10. [Stato delle fonti](#stato-delle-fonti)
+8. [Il database](#il-database)
+9. [Ritmo e cortesia verso i siti](#ritmo-e-cortesia-verso-i-siti)
+10. [Configurazione](#configurazione)
+11. [Stato delle fonti](#stato-delle-fonti)
 
 ## Cosa fa
 
@@ -107,7 +108,7 @@ Si apre dal pulsante **Dashboard** accanto al campo di testo, dalla prima riga d
 | **Priorità** | Trascini le fonti dalla maniglia, oppure usi le frecce. "Torna all'ordine iniziale" annulla le tue modifiche. |
 | **Parole** | Aggiungi e togli le parole cercate e quelle escluse. Accanto a ogni parola vedi quanti annunci ha trovato. Tocca una parola per scegliere dove cercarla o metterle un limite di prezzo. |
 | **Annunci** | Cerchi tra gli annunci già trovati, con i filtri qui sotto. La stella salva un annuncio, e **Salvati** mostra solo quelli. |
-| **Altro** | Numeri di oggi, quota eBay, avvisi ed errori. Il proprietario può anche invitare e rimuovere persone. |
+| **Altro** | Numeri di oggi, spazio del database, quota eBay, avvisi ed errori. Il proprietario può anche invitare e rimuovere persone e usare [Clear Database](#il-database). |
 
 **I filtri della pagina Annunci**
 
@@ -151,7 +152,7 @@ Con la mini app di solito non serve. Se metti in `DASHBOARD_PUBLIC_URL` un indir
 - **Priorità**: tocca una fonte e spostala con Su, Giù, Per prima, Per ultima. "Ordine iniziale" torna a `SOURCE_PRIORITY` in `config.py`.
 - **Parole**: aggiungi e togli, anche le parole escluse. Tocca una parola per le sue fonti e il suo limite di prezzo.
 - **Ultimi annunci**, con dentro i **Salvati**, e **Pausa**.
-- **Altro**: controllo immediato di tutto, frequenze, avvisi, stato completo, persone (solo per il proprietario).
+- **Altro**: controllo immediato di tutto, frequenze, avvisi, stato completo, persone e [Clear Database](#il-database) (solo per il proprietario).
 
 La priorità decide l'ordine negli elenchi e chi invia per primo quando più fonti hanno annunci pronti nello stesso momento. Non ritarda nessuno ad aspettare le altre fonti: ogni sito ha il suo ritmo, quindi un annuncio di una fonte in fondo arriva comunque appena trovato. Se una fonte ha già iniziato a inviare, finisce prima lei.
 
@@ -217,6 +218,28 @@ eBay concede 5000 ricerche al giorno. Ogni giro fa una ricerca per mercato, e ra
 - **lenti** (Irlanda, Polonia, USA, Canada, Australia, Hong Kong, Singapore, resto del mondo): 20% della quota, un giro ogni 13 minuti circa.
 
 Se imposti un timer più corto di quanto la quota permette, il bot usa comunque il minimo sostenibile e te lo dice in /timer. Per andare più veloce puoi spegnere mercati che non ti servono, o chiedere più quota a eBay con l'Application Growth Check (gratuito).
+
+## Il database
+
+Tutto sta in un solo file, `monitor.db`. È pensato per restare acceso 24 ore su 24 senza manutenzione:
+
+- ogni 6 ore il bot toglie gli annunci che non compaiono più nelle ricerche da 45 giorni (`SEEN_RETENTION_DAYS`). Lo spazio liberato viene riusato, quindi il file smette di crescere;
+- gli annunci salvati non scadono;
+- i log si fermano a circa 12 MB, poi il più vecchio viene sovrascritto.
+
+**Clear Database**, nella pagina Altro della mini app e in /menu, svuota lo storico quando vuoi tu. Chiede conferma due volte.
+
+| Cancella | Tiene |
+|---|---|
+| Titoli, prezzi, foto e link degli annunci trovati, e i conteggi | Parole ed esclusioni, annunci salvati, persone, frequenze, priorità, notifiche in coda |
+
+Di ogni annuncio cancellato resta solo un codice, per 45 giorni da quando sparisce dalle ricerche. Serve a non rimandarti come nuovi tutti gli annunci ancora online. Per quegli annunci però non ricevi più l'avviso se il prezzo scende.
+
+Prima di cancellare, il bot copia il database nella cartella `backup` e tiene le ultime 3 copie. Se la copia non riesce, non cancella niente. Per tornare indietro ferma il bot e, al posto di `NOME-COPIA`, scrivi il nome del file:
+
+```bash
+rm -f monitor.db-wal monitor.db-shm && cp backup/NOME-COPIA.db monitor.db
+```
 
 ## Ritmo e cortesia verso i siti
 

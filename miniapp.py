@@ -16,6 +16,7 @@ import hmac
 import json
 import logging
 import secrets
+import sqlite3
 import time
 from typing import Optional
 from urllib.parse import parse_qsl, urlsplit
@@ -174,6 +175,7 @@ class MiniApp:
             Route("/api/login", self._login, methods=["POST"]),
             Route("/api/status", self._status, methods=["GET"]),
             Route("/api/listings", self._listings, methods=["GET"]),
+            Route("/api/clear", self._clear, methods=["POST"]),
             Route("/api/saved", self._save, methods=["POST"]),
             Route("/api/priority", self._priority, methods=["POST"]),
             Route("/api/people/invite", self._invite, methods=["POST"]),
@@ -318,7 +320,20 @@ class MiniApp:
 
     def _owner_only(self, request: Request):
         if not telegram_ui.is_owner(request.state.user_id):
-            raise ApiError(403, "solo il proprietario può gestire le persone")
+            raise ApiError(403, "questo può farlo solo il proprietario")
+
+    async def _clear(self, request: Request) -> Response:
+        """Clear Database: svuota lo storico. La pagina chiede conferma due volte prima di arrivare qui."""
+        self._owner_only(request)
+        if (await Dashboard._json(request)).get("confirm") is not True:
+            raise ApiError(400, "manca la conferma")
+        try:
+            removed = self.store.clear_history()
+        except (OSError, sqlite3.Error) as exc:
+            log.error("Clear Database non riuscito: %s", exc)
+            raise ApiError(500, "non riuscito: controlla lo spazio sul disco")
+        log.info("Clear Database: tolti %d annunci dallo storico", removed)
+        return JSONResponse({"ok": True, "removed": removed})
 
     async def _invite(self, request: Request) -> Response:
         self._owner_only(request)

@@ -533,7 +533,8 @@ class Dashboard:
                           "min": k.price_min, "max": k.price_max}
                          for k in store.keywords()],
             "excludes": [{"id": i, "term": t} for i, t in store.excludes()],
-            "stats": {**store.notification_stats(today_start), "seen_total": store.seen_count()},
+            "stats": {**store.notification_stats(today_start), "seen_total": store.seen_count(),
+                      "clearable": store.clearable_count(), "db_bytes": store.size_bytes()},
             "recent": recent,
             "events": list(self.events.records)[-80:][::-1],
         }

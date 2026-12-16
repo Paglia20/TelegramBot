@@ -403,10 +403,11 @@
     const stat = (name, value) => el('li', {}, el('span', { class: 'grow', text: name }), el('strong', { class: 'end', text: value }));
     const q = state.quota;
     fill('stats', [stat('Annunci inviati', state.stats.notified_today), stat('Doppioni scartati', state.stats.duplicates_today),
-      stat('Annunci nello storico', state.stats.seen_total), stat('Chiamate eBay rimaste', `${q.remaining} su ${q.limit}`),
+      stat('Annunci nello storico', state.stats.seen_total), stat('Spazio del database', `${(state.stats.db_bytes / 1e6).toFixed(1).replace('.', ',')} MB`), stat('Chiamate eBay rimaste', `${q.remaining} su ${q.limit}`),
       stat('Chiamate eBay previste', `${state.interval.daily_forecast} al giorno`)], '');
     fill('events', state.events.map(e => el('li', {}, el('div', { class: 'grow' }, el('small', { text: clock(e.ts) }), el('span', { text: e.msg })))), 'Nessun avviso. Tutto regolare.');
-    $('people-box').hidden = !state.owner;
+    $('people-box').hidden = $('clear-box').hidden = !state.owner;
+    $('clear').disabled = !state.stats.clearable;
     if (state.owner) fill('people', state.people.map(p => el('li', {}, el('strong', { class: 'grow', text: p.name }),
       el('button', { class: 'link', type: 'button', text: 'Rimuovi', onclick: async () => {
         if (await ask(`Togliere l'accesso a ${p.name}?`)) act(() => api('DELETE', '/api/people/' + p.chat_id), `${p.name}: accesso tolto`);
@@ -470,6 +471,11 @@
   $('filters').addEventListener('submit', (ev) => { ev.preventDefault(); document.activeElement?.blur(); changed(0); });
   $('f-clear').addEventListener('click', () => { $('filters').reset(); changed(0); });
   $('ads-more').addEventListener('click', () => { adsLimit += PAGE; loadAds(); });
+  $('clear').addEventListener('click', async () => {
+    const n = state.stats.clearable;
+    if (!await ask(`Cancello lo storico: ${n} annunci. Parole, salvati e impostazioni restano. Per gli annunci cancellati non ti avviserò più se il prezzo scende. Prima faccio una copia di sicurezza. Continuo?`)) return;
+    if (await ask(`Ultima conferma: cancello ${n} annunci?`)) act(() => api('POST', '/api/clear', { confirm: true }), (r) => `Tolti ${r.removed} annunci`);
+  });
   $('invite').addEventListener('click', () => act(() => api('POST', '/api/people/invite'), (r) => {
     $('invite-text').textContent = `Vale ${r.hours} ore e per una sola persona. Mandalo solo a chi vuoi far entrare.`;
     $('invite-link').value = r.link;

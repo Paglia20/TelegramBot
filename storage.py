@@ -1,6 +1,7 @@
 import dataclasses
 import hashlib
 import json
+import logging
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -12,6 +13,8 @@ from matching import normalize
 from models import Keyword, Listing
 
 LEGACY_MARKETS = ("EBAY_IT", "EBAY_DE", "EBAY_CH", "EBAY_FR", "EBAY_BE", "EBAY_NL", "EBAY_US")
+
+log = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -89,6 +92,9 @@ CREATE TABLE IF NOT EXISTS api_usage (
 
 # Valore di dup_of per gli annunci fuori dai limiti di prezzo: ricordati, ma mai notificati né mostrati.
 OUT_OF_PRICE = "prezzo"
+# Valore di dup_of per gli annunci svuotati da Clear Database: resta solo il codice, per non rimandarli.
+CLEARED = "svuotato"
+BACKUPS_KEPT = 3
 
 
 def item_code(item_key: str) -> str:
@@ -99,6 +105,7 @@ def item_code(item_key: str) -> str:
 class Storage:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
         self.db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -301,8 +308,8 @@ class Storage:
 
     def now_notified(self, item_key: str, keyword: str):
         """Un annuncio prima fuori prezzo è rientrato nei limiti ed è stato notificato."""
-        self.db.execute("UPDATE seen SET dup_of=NULL, keyword=?, first_seen=? WHERE item_key=?",
-                        (keyword, time.time(), item_key))
+        self.db.execute("UPDATE seen SET dup_of=NULL, keyword=?, first_seen=? WHERE item_key=? AND dup_of=?",
+                        (keyword, time.time(), item_key, OUT_OF_PRICE))
 
     def prune_seen(self, days: int) -> int:
         """Toglie gli annunci vecchi dallo storico. Quelli salvati restano."""
@@ -314,7 +321,8 @@ class Storage:
 
     def find_item(self, code: str):
         """Annuncio dal codice corto di un pulsante, None se non è più nello storico."""
-        return self.db.execute("SELECT * FROM seen WHERE item_code(item_key)=?", (code,)).fetchone()
+        return self.db.execute("SELECT * FROM seen WHERE item_code(item_key)=? AND dup_of IS NOT ?",
+                               (code, CLEARED)).fetchone()
 
     def is_saved(self, user_id: int, item_key: str) -> bool:
         return self.db.execute("SELECT 1 FROM saved WHERE user_id=? AND item_key=?",
@@ -331,7 +339,58 @@ class Storage:
         return self.db.execute("SELECT COUNT(*) FROM saved WHERE user_id=?", (user_id,)).fetchone()[0]
 
     def seen_count(self) -> int:
-        return self.db.execute("SELECT COUNT(*) FROM seen").fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ?", (CLEARED,)).fetchone()[0]
+
+    # Clear Database.
+
+    def size_bytes(self) -> int:
+        pages, size = (self.db.execute(f"PRAGMA {name}").fetchone()[0] for name in ("page_count", "page_size"))
+        return pages * size
+
+    def clearable_count(self) -> int:
+        """Annunci che Clear Database cancellerebbe: tutti tranne quelli salvati da qualcuno."""
+        return self.db.execute("SELECT COUNT(*) FROM seen WHERE dup_of IS NOT ? "
+                               "AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED,)).fetchone()[0]
+
+    def backup(self) -> Path:
+        """Copia completa del database nella cartella backup, accanto all'originale. Tiene le ultime copie."""
+        folder = self.path.parent / "backup"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        target = folder / f"{self.path.stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+        target.touch(mode=0o600)
+        try:
+            copy = sqlite3.connect(str(target))
+            try:
+                self.db.backup(copy)
+                if copy.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("la copia di sicurezza non è leggibile")
+            finally:
+                copy.close()
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+        for old in sorted(folder.glob(f"{self.path.stem}-[0-9]*.db"))[:-BACKUPS_KEPT]:
+            old.unlink(missing_ok=True)
+        return target
+
+    def clear_history(self) -> int:
+        """Svuota lo storico degli annunci, dopo un backup. Parole, salvati, persone e impostazioni restano.
+
+        Di ogni annuncio resta il codice: cancellandolo del tutto, quelli ancora online sembrerebbero nuovi e
+        arriverebbero di nuovo tutti insieme. Anche i codici spariscono dopo SEEN_RETENTION_DAYS giorni.
+        Se il backup non riesce solleva un errore e non cancella niente.
+        """
+        if not self.clearable_count():
+            return 0
+        self.backup()
+        removed = self.db.execute(
+            "UPDATE seen SET title='', url='', image=NULL, price=NULL, currency=NULL, keyword='', dup_of=? "
+            "WHERE dup_of IS NOT ? AND item_key NOT IN (SELECT item_key FROM saved)", (CLEARED, CLEARED)).rowcount
+        try:
+            self.db.execute("VACUUM")  # restituisce lo spazio al disco
+        except sqlite3.Error as exc:
+            log.warning("Storico svuotato, ma lo spazio non è stato liberato: %s", exc)
+        return removed
 
     def recent_notified(self, limit: int = 20) -> list:
         rows = self.db.execute(
@@ -385,7 +444,7 @@ class Storage:
             "SELECT "
             "SUM(CASE WHEN dup_of IS NULL THEN 1 ELSE 0 END) AS notified_total, "
             "SUM(CASE WHEN dup_of IS NULL AND first_seen >= ? THEN 1 ELSE 0 END) AS notified_today, "
-            "SUM(CASE WHEN dup_of IS NOT NULL AND dup_of <> 'prezzo' AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
+            "SUM(CASE WHEN dup_of IS NOT NULL AND dup_of NOT IN ('prezzo', 'svuotato') AND first_seen >= ? THEN 1 ELSE 0 END) AS duplicates_today "
             "FROM seen",
             (since, since),
         ).fetchone()

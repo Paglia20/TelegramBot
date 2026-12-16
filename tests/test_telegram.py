@@ -307,6 +307,21 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         await self.press(f"kt:{kid}")
         self.assertIsNone(self.store.keyword(kid).units)
 
+    async def test_clear_database_needs_two_recent_confirmations(self):
+        self.store.insert_seen(make_listing("1"), "fp", "rtx")
+        old = int(time.time()) - panel.CLEAR_CONFIRM_SECONDS - 5
+        for data in ("cx", "cx:ok", f"cx:{old}", "cx:1", "cx:99999999999"):
+            await self.press(data)
+            self.assertEqual(self.store.seen_count(), 1, data)
+        last = next(d for d in self.buttons(await self.press("cx:ok")) if d.startswith("cx:"))
+        self.store.add_user(99, "Luca")
+        await ui.on_button(FakeUpdate(FakeChat(chat_id=99), data=last), self.ctx())
+        self.assertEqual(self.store.seen_count(), 1)
+        query = await self.press(last)
+        self.assertIn("tolti 1", query.notice)
+        self.assertEqual(self.store.seen_count(), 0)
+        self.assertIn("già vuoto", (await self.press("cx")).edits[-1][0])
+
     async def test_price_limit_from_the_menu(self):
         self.store.add_keyword("rolex")
         self.assertNotIn("€", (await self.press("k")).edits[-1][0])
@@ -440,6 +455,7 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
         self.store.insert_seen(make_listing("1", "RTX <4090>"), "fp", "rtx 4090")
         actions = {"p", "run", "ka", "ea", "ui", "kd", "ed", "mt", "fs", "fc", "on", "off", "ud", "pv", "kp", "ks", "kt", "sd"}
         self.store.set_saved(CHAT_ID, "ebay:1", True)
+        self.store.insert_seen(make_listing("2"), "fp2", "rtx 4090")
         seen, todo = set(), ["m"]
         while todo:
             data = todo.pop()
@@ -450,8 +466,8 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(len(data.encode()), 64)
             self.assertLess(len(query.edits[-1][0]), 4096)
             self.assertIsNone(query.notice, data)
-            todo += [d for d in self.buttons(query) if d.split(":")[0] not in actions]
-        for expected in ("so", "x", "pr", "pm:subito", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow", "sa", "kw:1", "kc:1"):
+            todo += [d for d in self.buttons(query) if d.split(":")[0] not in actions and not d.startswith("cx:1")]
+        for expected in ("so", "x", "pr", "pm:subito", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow", "cx", "cx:ok", "sa", "kw:1", "kc:1"):
             self.assertIn(expected, seen)
 
     async def test_old_buttons_open_the_new_panel(self):
