@@ -2,8 +2,6 @@
 
 Bot personale che controlla gli annunci su eBay, Subito.it e altri siti di annunci europei, cerca le parole che scegli tu e ti avvisa su Telegram quando esce un annuncio nuovo o quando un prezzo scende. Si gestisce da una dashboard, che hai sia nel browser del computer sia sul telefono dentro Telegram, e da un menu a pulsanti nel bot.
 
-Progetto didattico per uso personale.
-
 ## Indice
 
 1. [Cosa fa](#cosa-fa)
@@ -54,26 +52,16 @@ Avvio: `python main.py`. Per fermarlo: Ctrl+C, il bot chiude in ordine e salva l
 
 Ci sono due dashboard. Mostrano gli stessi dati e comandano lo stesso bot: una parola aggiunta dal telefono compare subito anche sul computer. Funzionano solo mentre il bot è acceso.
 
-| | Dashboard del computer | Mini app sul telefono |
-|---|---|---|
-| Dove si apre | nel browser del computer dove gira il bot | dentro Telegram, dal bot |
-| Indirizzo | http://127.0.0.1:8765 | pulsante **Dashboard** nella chat |
-| Chi entra | chi usa quel computer | il proprietario e gli invitati |
-| Passa da internet | no | sì, con Tailscale Funnel |
-| Si attiva | da sola | impostando `MINIAPP_URL` |
-| Priorità delle fonti e persone | no | sì |
-| Filtri sugli annunci | no | sì |
-
 Se nessuna delle due è raggiungibile, resta `/menu` nel bot.
 
 ### Cosa vogliono dire i colori e gli stati
 
-| Colore | Significato |
-|---|---|
-| verde | la fonte risponde |
-| giallo | risponde solo una parte dei mercati, oppure aspetta il primo controllo |
-| rosso | non risponde |
-| grigio o vuoto | l'hai spenta tu |
+| Colore         | Significato                                                            |
+| -------------- | ---------------------------------------------------------------------- |
+| verde          | la fonte risponde                                                      |
+| giallo         | risponde solo una parte dei mercati, oppure aspetta il primo controllo |
+| rosso          | non risponde                                                           |
+| grigio o vuoto | l'hai spenta tu                                                        |
 
 Quando una fonte è rossa, accanto c'è il motivo:
 
@@ -90,7 +78,7 @@ Con il bot acceso apri http://127.0.0.1:8765. La pagina si aggiorna da sola.
 - **Annunci notificati e doppioni evitati oggi.**
 - **Siti di annunci**: una riga per sito, con stato, prossimo controllo, frequenza, pulsante per controllarlo subito e interruttore.
 - **eBay**: due gruppi, veloci e lenti, per restare nella quota. Clicca sul nome per accendere o spegnere i singoli mercati.
-- **Parole monitorate e parole escluse**: scrivi una o più parole separate da virgola.
+- **Parole monitorate, perenni ed escluse**: scrivi una o più parole separate da virgola.
 - **Ultimi annunci notificati**: gli ultimi 20, con il link.
 - **Eventi**: cosa sta facendo il bot. "Solo avvisi ed errori" nasconde il resto.
 
@@ -102,13 +90,13 @@ Con il bot acceso apri http://127.0.0.1:8765. La pagina si aggiorna da sola.
 
 Si apre dal pulsante **Dashboard** accanto al campo di testo, dalla prima riga di `/menu` oppure con `/dashboard`. In alto ci sono sempre lo stato e il pulsante **Pausa**. In basso ci sono cinque pagine:
 
-| Pagina | Cosa ci fai |
-|---|---|
-| **Fonti** | Vedi prima quelle che non rispondono, poi quelle attive in ordine di priorità, poi quelle spente. Tocca una fonte per accenderla, spegnerla, controllarla subito o cambiarne la frequenza. Dentro eBay trovi i singoli mercati. |
-| **Priorità** | Trascini le fonti dalla maniglia, oppure usi le frecce. "Torna all'ordine iniziale" annulla le tue modifiche. |
-| **Parole** | Aggiungi e togli le parole cercate e quelle escluse. Accanto a ogni parola vedi quanti annunci ha trovato. Tocca una parola per scegliere dove cercarla o metterle un limite di prezzo. |
-| **Annunci** | Cerchi tra gli annunci già trovati, con i filtri qui sotto. La stella salva un annuncio, e **Salvati** mostra solo quelli. |
-| **Altro** | Numeri di oggi, spazio del database, quota eBay, avvisi ed errori. Il proprietario può anche invitare e rimuovere persone e usare [Clear Database](#il-database). |
+| Pagina              | Cosa ci fai                                                                                                                                                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fonti**     | Vedi prima quelle che non rispondono, poi quelle attive in ordine di priorità, poi quelle spente. Tocca una fonte per accenderla, spegnerla, controllarla subito o cambiarne la frequenza. Dentro eBay trovi i singoli mercati. |
+| **Priorità** | Trascini le fonti dalla maniglia, oppure usi le frecce. "Torna all'ordine iniziale" annulla le tue modifiche.                                                                                                                    |
+| **Parole**    | Aggiungi e togli le parole cercate e quelle escluse. Accanto a ogni parola vedi quanti annunci ha trovato. Tocca una parola per scegliere dove cercarla o metterle un limite di prezzo.                                          |
+| **Annunci**   | Cerchi tra gli annunci già trovati, con i filtri qui sotto. La stella salva un annuncio, e **Salvati** mostra solo quelli.                                                                                                |
+| **Altro**     | Numeri di oggi, spazio del database, quota eBay, avvisi ed errori. Il proprietario può anche invitare e rimuovere persone e usare [Clear Database](#il-database).                                                                |
 
 **I filtri della pagina Annunci**
 
@@ -121,17 +109,6 @@ Si apre dal pulsante **Dashboard** accanto al campo di testo, dalla prima riga d
 
 I filtri servono a cercare: non cambiano le notifiche che ricevi. Per quelle ci sono le fonti e i prezzi di ogni parola, spiegati in [Parole, fonti e prezzi](#parole-fonti-e-prezzi).
 
-### Attivare la mini app
-
-Serve un indirizzo https pubblico. Lo dà gratis Tailscale Funnel, senza aprire porte sul router. In breve:
-
-1. Installa Tailscale e collega il computer al tuo account.
-2. Pubblica solo la porta della mini app: `sudo tailscale funnel --bg 8766`
-3. Scrivi l'indirizzo ottenuto nel `.env`, in `MINIAPP_URL`, e riavvia il bot.
-4. Con il bot acceso, controlla da un'altra finestra del Terminale: `.venv/bin/python check_miniapp.py`
-
-Il pulsante **Dashboard** lo mette il bot, solo nelle chat di chi è autorizzato: BotFather non serve. I passi completi, quelli per il Raspberry e i problemi comuni sono in `docs/mini-app.md`. Non pubblicare mai la porta 8765.
-
 ### Sicurezza
 
 - **Computer**: la dashboard ascolta solo su 127.0.0.1, quindi dalla rete di casa e da internet non si raggiunge.
@@ -139,10 +116,6 @@ Il pulsante **Dashboard** lo mette il bot, solo nelle chat di chi è autorizzato
 - La lista si ricontrolla a ogni richiesta: chi rimuovi è fuori subito. L'accesso scade comunque dopo 12 ore.
 - `/revoca_dashboard` scollega tutti. `sudo tailscale funnel reset` toglie la mini app da internet.
 - Il punto critico è `TELEGRAM_TOKEN`: chi lo ha può fingersi te. Non condividerlo.
-
-### Dashboard del computer da un altro dispositivo (facoltativo, spento)
-
-Con la mini app di solito non serve. Se metti in `DASHBOARD_PUBLIC_URL` un indirizzo https pubblico, la dashboard accetta anche connessioni dagli altri dispositivi. Con la mini app spenta, `/dashboard` ti manda un link personale: vale 10 minuti, si usa una volta sola, e il browser con cui lo apri resta collegato per 30 giorni. Chi apre l'indirizzo senza link vede solo "accesso richiesto".
 
 ## Comandi Telegram e inviti
 
@@ -158,20 +131,21 @@ La priorità decide l'ordine negli elenchi e chi invia per primo quando più fon
 
 Le scorciatoie:
 
-| Comando | Cosa fa |
-|---|---|
-| /aggiungi | aggiunge parole da monitorare (più parole separate da virgola) |
-| /rimuovi | toglie una parola |
-| /escludi, /includi | aggiunge o toglie parole da escludere |
-| /salvati | mostra gli annunci che hai salvato |
-| /timer | vedi e cambia le frequenze; /timer 300 imposta insieme i gruppi eBay |
-| /mercati | gestisce tutte le fonti |
-| /priorita | sceglie quali fonti vengono prima |
-| /stato | stato del monitor e consumo della quota eBay |
-| /dashboard, /revoca_dashboard | apre la dashboard, scollega tutti |
-| /invita, /utenti | crea un link d'invito, vedi e rimuovi le persone collegate |
-| /pausa, /riprendi | ferma e riprende il monitoraggio |
-| /annulla | annulla l'inserimento in corso |
+| Comando                       | Cosa fa                                                              |
+| ----------------------------- | -------------------------------------------------------------------- |
+| /aggiungi                     | aggiunge parole da monitorare (più parole separate da virgola)      |
+| /rimuovi                      | toglie una parola                                                    |
+| /escludi, /includi            | aggiunge o toglie parole da escludere                                |
+| /perenni                      | mostra le parole perenni; /perenni jantes, wheels le aggiunge        |
+| /salvati                      | mostra gli annunci che hai salvato                                   |
+| /timer                        | vedi e cambia le frequenze; /timer 300 imposta insieme i gruppi eBay |
+| /mercati                      | gestisce tutte le fonti                                              |
+| /priorita                     | sceglie quali fonti vengono prima                                    |
+| /stato                        | stato del monitor e consumo della quota eBay                         |
+| /dashboard, /revoca_dashboard | apre la dashboard, scollega tutti                                    |
+| /invita, /utenti              | crea un link d'invito, vedi e rimuovi le persone collegate           |
+| /pausa, /riprendi             | ferma e riprende il monitoraggio                                     |
+| /annulla                      | annulla l'inserimento in corso                                       |
 
 Le persone invitate ricevono le stesse notifiche e condividono le stesse parole. Gli annunci salvati invece sono personali.
 
@@ -198,7 +172,15 @@ Una parola nuova si cerca in tutte le fonti e senza limiti di prezzo. Dalla pagi
 - **Dove cercarla**: tutte le fonti, oppure solo alcune. eBay conta come una fonte sola, con tutti i suoi mercati. Una fonte accesa che nessuna parola usa non viene contattata.
 - **Limite di prezzo** (facoltativo): minimo, massimo o tutti e due, in euro. Gli annunci senza prezzo arrivano comunque. Per le aste il minimo non conta, perché il prezzo parte basso. Se un annuncio troppo caro scende sotto il massimo, ti avviso in quel momento.
 
-Se allarghi una parola ad altre fonti, o alzi il limite di prezzo, non ti arrivano gli annunci vecchi: solo quelli nuovi da lì in poi.
+### I tre campi di parole
+
+- **Parole cercate** (o monitorate): cosa vuoi trovare, per esempio "f355".
+- **Parole perenni**: si combinano sempre con quelle cercate. Nelle fonti scelte un annuncio passa se contiene una parola cercata **e** almeno una perenne, per esempio "f355" e "pièces". C'è già una lista in più lingue, che puoi cambiare come vuoi.
+- **Parole escluse**: se una è nel titolo, l'annuncio viene ignorato.
+
+All'inizio le perenni valgono solo su Ferrarista.club. Puoi scegliere altre fonti, ma su eBay, Subito e simili i titoli sono corti: una ricerca come "pokemon" non troverebbe quasi più niente. Senza parole perenni, o senza fonti scelte, il filtro è spento.
+
+Se allarghi una parola ad altre fonti, togli il filtro delle perenni, o alzi il limite di prezzo, non ti arrivano gli annunci vecchi: solo quelli nuovi da lì in poi.
 
 ## Come lavora il monitor
 
@@ -229,8 +211,8 @@ Tutto sta in un solo file, `monitor.db`. È pensato per restare acceso 24 ore su
 
 **Clear Database**, nella pagina Altro della mini app e in /menu, svuota lo storico quando vuoi tu. Chiede conferma due volte.
 
-| Cancella | Tiene |
-|---|---|
+| Cancella                                                        | Tiene                                                                                   |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | Titoli, prezzi, foto e link degli annunci trovati, e i conteggi | Parole ed esclusioni, annunci salvati, persone, frequenze, priorità, notifiche in coda |
 
 Di ogni annuncio cancellato resta solo un codice, per 45 giorni da quando sparisce dalle ricerche. Serve a non rimandarti come nuovi tutti gli annunci ancora online. Per quegli annunci però non ricevi più l'avviso se il prezzo scende.
@@ -258,20 +240,20 @@ Parole, esclusioni, timer, fonti spente e storico stanno nel database `monitor.d
 
 Le impostazioni tecniche stanno in `config.py`. Le principali:
 
-| Impostazione | Cosa regola |
-|---|---|
-| `EBAY_GROUPS`, `EBAY_ONLY_LOCAL_ITEMS`, `CROSS_MARKET_DEDUP` | gruppi e quota dei mercati eBay, solo oggetti del paese, un solo avviso per annuncio |
-| `SUBITO_*` | ritmo, dimensione pagine e pausa dopo un blocco di Subito |
-| `GROUP_INTERVALS` | ritmo delle altre fonti (Marktplaats, Kleinanzeigen, Gumtree...) |
-| `OLX_ENABLED`, `VINTED_ENABLED` e simili, `MARKTPLAATS_SITES`, `RSS_SITES` | quali fonti esistono |
-| `ON_LISTING_CHANGE` | cosa fare quando un annuncio cambia prezzo (oggi: solo ribassi) |
-| `MAX_PHOTOS`, `UPLOAD_PHOTOS_FOR_SOURCES` | quante foto mandare e per quali siti caricarle |
-| `MAX_CATCHUP_HOURS`, `NEW_KEYWORD_LOOKBACK_MINUTES` | quanto recuperare dopo uno stop e per una parola nuova |
-| `INTERVAL_JITTER`, `REQUEST_STAGGER_SECONDS` | variazione del ritmo, vedi sopra |
-| `SOURCE_PRIORITY` | ordine iniziale delle fonti |
-| `FORUM_*` | lettura dei forum: testo dei post, risposte nuove, pagine per giro |
-| `SEEN_RETENTION_DAYS`, `EURO_RATES` | giorni di storico, cambi per il filtro sul prezzo |
-| `DISPLAY_TIMEZONE` | fuso orario delle date nelle notifiche |
+| Impostazione                                                                       | Cosa regola                                                                          |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `EBAY_GROUPS`, `EBAY_ONLY_LOCAL_ITEMS`, `CROSS_MARKET_DEDUP`                 | gruppi e quota dei mercati eBay, solo oggetti del paese, un solo avviso per annuncio |
+| `SUBITO_*`                                                                       | ritmo, dimensione pagine e pausa dopo un blocco di Subito                            |
+| `GROUP_INTERVALS`                                                                | ritmo delle altre fonti (Marktplaats, Kleinanzeigen, Gumtree...)                     |
+| `OLX_ENABLED`, `VINTED_ENABLED` e simili, `MARKTPLAATS_SITES`, `RSS_SITES` | quali fonti esistono                                                                 |
+| `ON_LISTING_CHANGE`                                                              | cosa fare quando un annuncio cambia prezzo (oggi: solo ribassi)                      |
+| `MAX_PHOTOS`, `UPLOAD_PHOTOS_FOR_SOURCES`                                      | quante foto mandare e per quali siti caricarle                                       |
+| `MAX_CATCHUP_HOURS`, `NEW_KEYWORD_LOOKBACK_MINUTES`                            | quanto recuperare dopo uno stop e per una parola nuova                               |
+| `INTERVAL_JITTER`, `REQUEST_STAGGER_SECONDS`                                   | variazione del ritmo, vedi sopra                                                     |
+| `SOURCE_PRIORITY`                                                                | ordine iniziale delle fonti                                                          |
+| `FORUM_*`                                                                        | lettura dei forum: testo dei post, risposte nuove, pagine per giro                   |
+| `SEEN_RETENTION_DAYS`, `EURO_RATES`                                            | giorni di storico, cambi per il filtro sul prezzo                                    |
+| `DISPLAY_TIMEZONE`                                                               | fuso orario delle date nelle notifiche                                               |
 
 ## Stato delle fonti
 
@@ -279,21 +261,21 @@ Aggiornato al 15 dicembre 2026. Prove, limiti e robots.txt di ogni sito sono in 
 
 ### Funzionanti
 
-| Fonte | Come | Ritmo | Limiti |
-|---|---|---|---|
-| eBay (16 mercati più resto del mondo) | API ufficiale Browse | veloci ~4 min, lenti ~13 min | quota di 5000 richieste al giorno; "resto del mondo" vede solo chi vende su ebay.com |
-| Subito.it | JSON del sito | 60 s | protezione DataDome: oggi passa, domani potrebbe bloccare; il robots.txt vieta quel percorso |
-| Marktplaats.nl, 2dehands.be | JSON del sito | 2 min | niente data, e gli annunci usciti a bot spento non arrivano |
-| Sbazar.cz | JSON del sito | 2 min | notifiche senza foto; il robots.txt vieta tutto il sito |
-| Bazoš.cz | feed RSS | 3 min | il robots.txt vieta le ricerche |
-| Kleinanzeigen.de | pagina HTML | 5 min | protezione Akamai; per gli annunci vecchi c'è solo il giorno |
-| Gumtree UK | pagina HTML | 5 min | solo età approssimata; molti annunci ripubblicati |
-| Willhaben.at, Ricardo.ch | pagina HTML | 5 min | il robots.txt vieta le ricerche |
-| Aukro.cz | pagina HTML | 10 min | con parole generiche l'ordine per data si perde |
-| Catawiki | JSON del sito | 15 min | aste senza prezzo nella ricerca |
-| Vinted.it | pagina HTML | 15 min | niente data; è la fonte più a rischio di blocco |
-| FerrariChat | RSS e pagine delle discussioni | 10 min | niente foto; Cloudflare può tornare a bloccare |
-| Ferrarista.club | RSS e pagine delle discussioni | 15 min | alcune discussioni sono riservate ai soci |
+| Fonte                                  | Come                           | Ritmo                        | Limiti                                                                                       |
+| -------------------------------------- | ------------------------------ | ---------------------------- | -------------------------------------------------------------------------------------------- |
+| eBay (16 mercati più resto del mondo) | API ufficiale Browse           | veloci ~4 min, lenti ~13 min | quota di 5000 richieste al giorno; "resto del mondo" vede solo chi vende su ebay.com         |
+| Subito.it                              | JSON del sito                  | 60 s                         | protezione DataDome: oggi passa, domani potrebbe bloccare; il robots.txt vieta quel percorso |
+| Marktplaats.nl, 2dehands.be            | JSON del sito                  | 2 min                        | niente data, e gli annunci usciti a bot spento non arrivano                                  |
+| Sbazar.cz                              | JSON del sito                  | 2 min                        | notifiche senza foto; il robots.txt vieta tutto il sito                                      |
+| Bazoš.cz                              | feed RSS                       | 3 min                        | il robots.txt vieta le ricerche                                                              |
+| Kleinanzeigen.de                       | pagina HTML                    | 5 min                        | protezione Akamai; per gli annunci vecchi c'è solo il giorno                                |
+| Gumtree UK                             | pagina HTML                    | 5 min                        | solo età approssimata; molti annunci ripubblicati                                           |
+| Willhaben.at, Ricardo.ch               | pagina HTML                    | 5 min                        | il robots.txt vieta le ricerche                                                              |
+| Aukro.cz                               | pagina HTML                    | 10 min                       | con parole generiche l'ordine per data si perde                                              |
+| Catawiki                               | JSON del sito                  | 15 min                       | aste senza prezzo nella ricerca                                                              |
+| Vinted.it                              | pagina HTML                    | 15 min                       | niente data; è la fonte più a rischio di blocco                                            |
+| FerrariChat                            | RSS e pagine delle discussioni | 10 min                       | niente foto; Cloudflare può tornare a bloccare                                              |
+| Ferrarista.club                        | RSS e pagine delle discussioni | 15 min                       | alcune discussioni sono riservate ai soci                                                    |
 
 Solo eBay ha un'API ufficiale con regole scritte. Gli altri siti possono cambiare senza preavviso: per questo c'è il controllo dei guasti silenziosi.
 

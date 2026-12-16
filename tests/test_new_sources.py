@@ -19,7 +19,8 @@ from sources.catawiki import CatawikiSource
 from sources.common import FirstSeenClock, SortedClock, json_after, next_stream
 from sources.ebay import EbayAuth, EbaySource
 from sources.ricardo import RicardoSource
-from sources.forum import ForumSource, find_price, parse_invision, parse_xenforo
+from sources.ferrarichat_ads import FerrariChatAdsSource
+from sources.forum import ForumSource, find_price, is_wanted, model_aliases, parse_invision, parse_xenforo
 from sources.rss import parse_feed
 from sources.sbazar import SbazarSource
 from sources.vinted import VintedSource
@@ -451,9 +452,76 @@ class ForumTest(SourceCase):
             parse_feed("x", "<!DOCTYPE html><html><title>Just a moment...</title></html>")
 
 
+    def test_is_wanted(self):
+        for title, text, expected in (
+                ("Cherche jantes 360", "merci", True), ("Cherche jantes 360", "si quelqu'un vend...", True),
+                ("Jantes F355", "Je suis à la recherche de jantes, pas à un prix fou", True),
+                ("Vends jantes 360", "je cherche aussi un volant", False), ("Jantes 360", "Je vends, cherche échange", False),
+                ("Pièces F355", "une paire de collecteurs", False)):
+            with self.subTest(title):
+                self.assertEqual(is_wanted(title, text), expected)
+
+    async def test_ferrarista_keyword_in_title_plus_always_words(self):
+        def topic(number, title, text):
+            return (title, f"https://www.ferrarista.club/ferrari-forum/forums/topic/{number}-x/", text, PUB)
+        self.body = rss(topic(1, "Jantes F355", "Je vends mes jantes"), topic(2, "Pièces 355, 348", "Bonjour"),
+                        topic(3, "Cherche pièces F355", "merci"), topic(4, "Jantes 348", "Je vends, compatibles F355"),
+                        topic(5, "Histoire de la F355", "Une belle auto"))
+        feeds = config.RSS_SITES["ferrarista"]["feeds"]
+        self.assertEqual([f["label"] for f in feeds if f.get("title_only")], ["Ferrari ricambi e accessori", "Ferrari libri e modellini"])
+        keywords, words = [Keyword(1, "f355", "f 355", 0.0)], config.ALWAYS_WORDS
+        for feed, always, units, expected in (
+                (feeds[1], words, ["ferrarista"], [1, 2]), (feeds[0], words, ["ferrarista"], [1, 2, 3, 4]),
+                (feeds[1], words, [], [1, 2, 5]), (feeds[1], [], ["ferrarista"], [1, 2, 5])):  # filtro spento
+            matcher = Matcher(keywords, [], always=always, always_units=units)
+            sites = {**config.RSS_SITES, "ferrarista": {**config.RSS_SITES["ferrarista"], "feeds": [feed]}}
+            with patch_config(FORUM_MAX_PAGES_PER_CYCLE=0, RSS_SITES=sites):
+                found = await self.read(ForumSource("ferrarista", self.client()))
+            self.assertEqual([x.item_key for x in found if matcher.match_item(x)], [f"ferrarista:{n}" for n in expected])
+
+    def test_model_aliases(self):
+        self.assertEqual(model_aliases("1999 Ferrari 355 Spider, 355 GTS, F40 40"), "F355")
+        self.assertEqual(model_aliases("Ferrari F40"), "")
+
+
+def ads_card(vin, title, price):
+    return f"""<div class="catalog__item"><a class="card" href="/buy-ferrari/x/{vin}"><div class="card__img">
+<img src="https://cdn.x/{vin}.jpg" alt="{title}"></div><span class="card__label"><b>1999</b> x</span>
+<span class="card__price"><b>{price}</b></span><span class="card__mileage">32,606 Miles</span>
+<span class="flag-icon flag-icon-us"></span></a></div>"""
+
+
+ADS_HEAD = '<p class="listings__resultsTitle">Results</p>'
+
+
+class FerrariChatAdsTest(SourceCase):
+    async def test_fields(self):
+        self.body = ADS_HEAD + ads_card("zff1", "1999 Ferrari 355 F1 Spider", "$135,000") + ads_card("zff2", "1972 Ferrari 365 GTC4", "Call")
+        src = FerrariChatAdsSource(self.client())
+        first, second = (await src.fetch(TERM * 3)).listings
+        self.assertEqual(len(self.calls), 1)  # una richiesta sola, qualunque siano le parole
+        self.assertEqual((first.item_key, first.price, first.currency), ("ferrarichat_ads:zff1", 135000.0, "USD"))
+        self.assertEqual(first.url, "https://ads.ferrarichat.com/buy-ferrari/x/zff1")
+        self.assertEqual((first.images, first.location_country), (["https://cdn.x/zff1.jpg"], "US"))
+        self.assertIsNone(second.price)
+
+    async def test_empty_list_is_fine(self):
+        self.body = ADS_HEAD
+        self.assertEqual((await FerrariChatAdsSource(self.client()).fetch(TERM)).listings, [])
+
+    async def test_cars_already_online_are_notified_once(self):
+        store, notifier = temp_storage(), FakeNotifier()
+        store.add_keyword("f355")  # parola appena aggiunta
+        self.body = ADS_HEAD + ads_card("zff1", "1997 Ferrari 355 GTS", "$135,000") + ads_card("zff2", "1997 Ferrari 456 GTA", "$90,000")
+        for _ in range(2):  # il secondo giro è dopo un riavvio
+            src = FerrariChatAdsSource(self.client())
+            await Monitor(store, notifier, {src.id: src}).run_cycle(src.group)
+        self.assertEqual([x[0].item_key for x in notifier.sent], ["ferrarichat_ads:zff1"])
+
+
 class CommonTest(SourceCase):
     SOURCES = (WillhabenSource, RicardoSource, CatawikiSource, VintedSource, AukroSource, SbazarSource, BazosSource,
-               lambda c: ForumSource("ferrarichat", c), lambda c: ForumSource("ferrarista", c))
+               FerrariChatAdsSource, lambda c: ForumSource("ferrarichat", c), lambda c: ForumSource("ferrarista", c))
 
     async def test_block_stops_the_source(self):
         for status in (403, 429):
@@ -488,9 +556,9 @@ class CommonTest(SourceCase):
         self.assertGreater(clock.stamp("a", [3, 2])[2], RECENT)
 
     async def test_registry_every_new_source_can_be_switched_off(self):
-        off = {f"{n}_ENABLED": False for n in ("WILLHABEN", "RICARDO", "CATAWIKI", "VINTED", "BAZOS", "AUKRO", "SBAZAR")}
+        off = {f"{n}_ENABLED": False for n in ("WILLHABEN", "RICARDO", "CATAWIKI", "VINTED", "BAZOS", "AUKRO", "SBAZAR", "FERRARICHAT_ADS")}
         off["RSS_SITES"] = {k: {**v, "enabled": False} for k, v in config.RSS_SITES.items()}
-        new = {"willhaben", "ricardo", "catawiki", "vinted", "bazos", "aukro", "sbazar", "ferrarichat", "ferrarista"}
+        new = {"willhaben", "ricardo", "catawiki", "vinted", "bazos", "aukro", "sbazar", "ferrarichat", "ferrarista", "ferrarichat_ads"}
         async with httpx.AsyncClient() as client:
             built = registry.build_sources(client)
             self.assertLessEqual(new, set(built.sources))

@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 
 HTML_PATH = config.BASE_DIR / "web" / "dashboard.html"
 QUOTA_REFRESH_SECONDS = 300
+QUOTA_WAIT_SECONDS = 0.05  # di più no: la pagina non deve aspettare eBay
 MAX_BODY_BYTES = 16_384
 EVENT_LOGGERS = ("monitor", "sources", "notifier", "main", "dashboard", "miniapp", "telegram_ui")
 COOKIE_NAME = "monitor_session"
@@ -165,7 +166,7 @@ class Dashboard:
         self._quota = None
         self._quota_at = 0.0
         self._quota_local_used = 0
-        self._quota_lock = asyncio.Lock()
+        self._quota_task = None
         self._running = None
         self.app = self._build_app()
 
@@ -194,6 +195,9 @@ class Dashboard:
             Route("/api/keywords", self._add_keywords, methods=["POST"]),
             Route("/api/keywords/{item_id:int}", self._edit_keyword, methods=["POST"]),
             Route("/api/keywords/{item_id:int}", self._remove_keyword, methods=["DELETE"]),
+            Route("/api/always", self._add_always, methods=["POST"]),
+            Route("/api/always/where", self._always_where, methods=["POST"]),
+            Route("/api/always/{item_id:int}", self._remove_always, methods=["DELETE"]),
             Route("/api/excludes", self._add_excludes, methods=["POST"]),
             Route("/api/excludes/{item_id:int}", self._remove_exclude, methods=["DELETE"]),
             Route("/api/markets/{market_id}", self._market, methods=["POST"]),
@@ -347,6 +351,18 @@ class Dashboard:
     async def _add_excludes(self, request: Request) -> Response:
         return self._add_terms(await self._json(request), self.store.add_exclude, False)
 
+    async def _add_always(self, request: Request) -> Response:
+        return self._add_terms(await self._json(request), self.store.add_always, False)
+
+    async def _remove_always(self, request: Request) -> Response:
+        return await self._remove(request, self.store.remove_always)
+
+    async def _always_where(self, request: Request) -> Response:
+        """{"sources": [...]}: fonti in cui valgono le parole perenni. [] = nessuna, null = tutte."""
+        sources = (await self._json(request)).get("sources", [])
+        self.store.always_units = [] if sources == [] else self._units(sources) or self.monitor.units()
+        return JSONResponse({"ok": True})
+
     async def _remove(self, request: Request, remove) -> Response:
         removed = remove(request.path_params["item_id"])
         if removed is None:
@@ -404,16 +420,25 @@ class Dashboard:
         return bool(reset) and reset.timestamp() <= now and self._quota_at < reset.timestamp()
 
     async def _quota_info(self):
+        """Ultima quota letta da eBay. Se è vecchia la si rilegge in sottofondo: comparirà al prossimo aggiornamento."""
         if not self.auth:
             return None
-        async with self._quota_lock:
-            if self._quota_stale():
-                fresh = await get_rate_limits(self.auth)
-                self._quota_at = time.time()
-                if fresh is not None:
-                    self._quota = fresh
-                    self._quota_local_used = self.store.api_calls_today()
+        if self._quota_stale() and (self._quota_task is None or self._quota_task.done()):
+            self._quota_task = asyncio.create_task(self._read_quota())
+        if self._quota_task and not self._quota_task.done():
+            await asyncio.wait({self._quota_task}, timeout=QUOTA_WAIT_SECONDS)
         return self._quota
+
+    async def _read_quota(self):
+        try:
+            fresh = await get_rate_limits(self.auth)
+        except Exception as exc:
+            log.warning("Quota eBay non letta: %s", exc)
+            fresh = None
+        self._quota_at = time.time()
+        if fresh is not None:
+            self._quota = fresh
+            self._quota_local_used = self.store.api_calls_today()
 
     def _groups(self, disabled: set) -> list:
         """Ogni gruppo di fonti con il suo ritmo e il suo prossimo controllo."""
@@ -533,6 +558,9 @@ class Dashboard:
                           "min": k.price_min, "max": k.price_max}
                          for k in store.keywords()],
             "excludes": [{"id": i, "term": t} for i, t in store.excludes()],
+            "always": [{"id": i, "term": t} for i, t in store.always()],
+            "always_sources": store.always_units,
+            "always_source_names": ["eBay" if u == "ebay" else group_name(u) for u in store.always_units],
             "stats": {**store.notification_stats(today_start), "seen_total": store.seen_count(),
                       "clearable": store.clearable_count(), "db_bytes": store.size_bytes()},
             "recent": recent,

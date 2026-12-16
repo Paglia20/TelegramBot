@@ -86,10 +86,13 @@ BAZOS_ENABLED = True
 AUKRO_ENABLED = True
 SBAZAR_ENABLED = True
 SBAZAR_PAGE_SIZE = 40
+FERRARICHAT_ADS_ENABLED = True  # vetrina auto ads.ferrarichat.com/buy
 
 # Forum letti via RSS. "label" viene aggiunta al titolo: nei forum Ferrari quasi nessuno scrive
 # "Ferrari" nel titolo ("F40 wheels"), e senza l'etichetta la parola "ferrari f40" non troverebbe niente.
 # "date_is_activity": la data del feed è quella dell'ultima risposta, non dell'apertura.
+# "title_only": la parola cercata deve essere nel titolo, e chi cerca invece di vendere viene scartato.
+# Per togliere una sezione basta cancellare la sua riga.
 _FC = "https://www.ferrarichat.com/forum/forums/{}/index.rss?order=post_date&direction=desc"
 _FL = "https://www.ferrarista.club/ferrari-forum/forums/forum/{}.xml/"
 RSS_SITES = {
@@ -109,7 +112,9 @@ RSS_SITES = {
             {"label": "Ferrari in vendita", "url": _FL.format(
                 "25-le-march%C3%A9-des-r%C3%AAves-ferrari-%C3%A0-vendre-%C3%A0-trouver-et-%C3%A0-ch%C3%A9rir")},
             {"label": "Ferrari ricambi e accessori", "url": _FL.format(
-                "27-l%E2%80%99atelier-du-collectionneur-pi%C3%A8ces-accessoires-ferrari-rares")},
+                "27-l%E2%80%99atelier-du-collectionneur-pi%C3%A8ces-accessoires-ferrari-rares"), "title_only": True},
+            {"label": "Ferrari libri e modellini", "url": _FL.format(
+                "11-livres-mod%C3%A8les-r%C3%A9duits-et-produits-d%C3%A9riv%C3%A9s"), "title_only": True},
         ],
     },
 }
@@ -120,7 +125,26 @@ FORUM_NOTIFY_REPLIES = True    # avvisa quando arrivano risposte nuove nelle dis
 FORUM_MAX_PAGES_PER_CYCLE = 6  # pagine al massimo per giro
 FORUM_PAGE_PAUSE_SECONDS = (1.5, 3.0)
 FORUM_RECHECK_SECONDS = 3 * 3600  # Ferrarista non segnala le risposte nel feed: ogni quanto ripassare
+# Nelle sezioni "title_only" si scarta chi cerca ("Cherche jantes 360"), a meno che scriva anche di vendere.
+# Senza accenti e in minuscolo.
+FORUM_WANTED_WORDS = ["cherche", "recherche", "wanted", "wtb", "looking for", "cerco", "suche", "gezocht"]
+FORUM_SALE_WORDS = [
+    "sell", "selling", "sells", "sale", "vend", "vends", "vendre", "vendons", "vente", "cede", "je me separe",
+    "vendo", "vendesi", "vendita", "vende", "venta", "verkaufe", "verkaufen", "verkauf", "te koop", "verkoop",
+]
 FORUM_EXCERPT_CHARS = 300      # quanto testo del post mostrare su Telegram
+
+# Parole perenni: si combinano sempre con le parole chiave. Nelle fonti di ALWAYS_UNITS un annuncio passa solo se
+# contiene una parola chiave e almeno una di queste. Servono solo al primo avvio: poi si cambiano dalla mini app,
+# da /menu o dalla dashboard.
+ALWAYS_UNITS = ["ferrarista"]
+ALWAYS_WORDS = [
+    "parts", "part", "spares", "pièces", "pièce", "accessoires", "ricambi", "ricambio", "pezzi", "accessori",
+    "ersatzteile", "teile", "onderdelen",
+    "for sale", "sell", "selling", "vends", "vend", "à vendre", "vendre", "vente", "je me sépare", "je propose", "il me reste",
+    "vendo", "vendesi", "in vendita", "verkaufe", "zu verkaufen", "te koop",
+    "price", "asking", "prix", "tarif", "prezzo",
+]
 
 GROUP_INTERVALS = {
     "subito": SUBITO_INTERVAL_SECONDS,
@@ -138,6 +162,7 @@ GROUP_INTERVALS = {
     "vinted": 900,
     "ferrarichat": 600,
     "ferrarista": 900,
+    "ferrarichat_ads": 1800,
 }
 
 # Priorità iniziale delle fonti: ordine nel pannello e ordine di invio quando più annunci aspettano insieme.
@@ -145,7 +170,7 @@ GROUP_INTERVALS = {
 SOURCE_PRIORITY = [
     "ebay", "subito", "kleinanzeigen", "ricardo", "catawiki", "vinted", "wallapop", "willhaben", "leboncoin",
     "marktplaats", "2dehands", "bazos", "aukro", "sbazar", "olx", "milanuncios", "gumtree_uk",
-    "ferrarista", "ferrarichat",
+    "ferrarista", "ferrarichat", "ferrarichat_ads",
 ]
 # Siti chiesti ma che rifiutano il monitor (vedi docs/Tabella-Fonti.md): il pannello li nomina e basta.
 UNAVAILABLE_SOURCES = ["Wallapop", "Leboncoin", "OLX", "Milanuncios"]
@@ -230,7 +255,8 @@ GROUP_NAMES = {"subito": "Subito.it", "marktplaats": "Marktplaats.nl", "2dehands
                "olx": "OLX.pl", "kleinanzeigen": "Kleinanzeigen.de", "gumtree_uk": "Gumtree UK",
                "sbazar": "Sbazar.cz", "bazos": "Bazoš.cz", "willhaben": "Willhaben.at", "ricardo": "Ricardo.ch",
                "aukro": "Aukro.cz", "catawiki": "Catawiki", "vinted": "Vinted.it",
-               "ferrarichat": "FerrariChat", "ferrarista": "Ferrarista.club"}
+               "ferrarichat": "FerrariChat", "ferrarista": "Ferrarista.club",
+               "ferrarichat_ads": "FerrariChat Ads"}
 UPLOAD_PHOTOS_FOR_SOURCES = {"subito", "kleinanzeigen", "gumtree_uk", "willhaben", "ricardo", "catawiki",
                              "vinted", "bazos", "aukro"}
 MAX_PHOTO_BYTES = 5_000_000

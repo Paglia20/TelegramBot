@@ -40,7 +40,8 @@ Il monitor si presenta sempre con il suo vero nome, `annunci-monitor/2.0 (uso pe
 | Aukro.cz | `/vysledky-vyhledavani?text=...&sort=startingTime:DESC` | HTML | 600 s | 29 annunci | con parole generiche come "ferrari" l'ordine per data si perde | non trovato un divieto per la ricerca |
 | Sbazar.cz | `/api/v1/items/search` | JSON | 120 s | 38 annunci | notifiche senza foto: il server delle immagini le rifiuta | **vieta tutto il sito** |
 | FerrariChat | RSS di 5 sezioni di vendita, più le pagine delle discussioni che ti interessano | RSS + HTML | 600 s | 250 discussioni | foto visibili solo agli iscritti. Vedi "Come si leggono i forum" | non leggibile: al suo posto arriva una verifica di Cloudflare |
-| Ferrarista.club | RSS di 2 sezioni di vendita, più le pagine delle discussioni che ti interessano | RSS + HTML | 900 s | 50 discussioni | alcune discussioni sono riservate ai soci. Vedi "Come si leggono i forum" | non trovato un divieto per i feed |
+| FerrariChat Ads | `ads.ferrarichat.com/buy` | HTML | 1800 s | 10 auto | solo auto intere, niente ricambi. Non dà la data | consente la pagina |
+| Ferrarista.club | RSS di 3 sezioni, più le pagine delle discussioni che ti interessano | RSS + HTML | 900 s | 75 discussioni | alcune discussioni sono riservate ai soci. Vedi "Come si leggono i forum" | non trovato un divieto per i feed |
 
 Due cose diverse da quello che sapevamo:
 
@@ -70,9 +71,20 @@ Un forum non offre dati in JSON, ma le sue pagine sono pubbliche e il testo dei 
 
 **Sono fonti lente, e solo di auto.** Il 16 dicembre 2026 FerrariChat ha avuto 9 discussioni con movimento in 24 ore, Ferrarista 4 in una settimana. Per questo, dopo uno spegnimento, i forum recuperano fino a 3 giorni (`FORUM_CATCHUP_HOURS`) e non 2 ore come gli altri siti. Serve anche una parola adatta: con "Pokemon" non troveranno mai niente, con "ferrari" quasi tutto.
 
+**Ferrarista: parola nel titolo e parole perenni.** Una discussione passa solo se contiene una tua parola e almeno una **parola perenne** ("pièces", "parts", "vends", "prix"...), nel titolo o nel primo post. La lista e le fonti in cui vale si cambiano dalla mini app, vedi il README. In più, nelle aree 27 (ricambi e accessori) e 11 (libri, modellini e gadget):
+
+- la tua parola deve essere nel titolo, non solo nel testo;
+- chi cerca invece di vendere ("cherche", "recherche") viene scartato (`FORUM_WANTED_WORDS`).
+
+Queste due regole valgono per le sezioni con `"title_only": True` in `RSS_SITES`. L'area 25 (auto) non le ha. Il limite: chi vende senza scrivere nessuna parola perenne viene scartato.
+
+**FerrariChat Ads** è la vetrina delle auto, separata dal forum. La sua ricerca (`?search=`) non filtra niente, quindi il monitor legge l'elenco intero, che sta in una sola pagina. Siccome la data non c'è e le auto sono poche, ricevi un avviso la prima volta anche per quelle già online. Poi solo per le nuove e per i ribassi.
+
+**"F355" e "355"** sui siti Ferrari valgono uguale: "f355" trova anche "1999 Ferrari 355 Spider".
+
 **Le pagine riservate ai soci** vengono saltate, senza fermare la fonte. Se invece compare una verifica di Cloudflare, la fonte si ferma per un'ora come tutte le altre.
 
-Si regola tutto in `config.py`: `FORUM_MATCH_TEXT`, `FORUM_NOTIFY_REPLIES`, `FORUM_MAX_PAGES_PER_CYCLE`, `FORUM_RECHECK_SECONDS`. Il codice è in `sources/forum.py`.
+Si regola tutto in `config.py`: `FORUM_MATCH_TEXT`, `FORUM_NOTIFY_REPLIES`, `FORUM_MAX_PAGES_PER_CYCLE`, `FORUM_RECHECK_SECONDS`. Il codice è in `sources/forum.py` e `sources/ferrarichat_ads.py`.
 
 **Perché nei forum vedi un'etichetta nel titolo.** Su un forum Ferrari quasi nessuno scrive "Ferrari": il titolo è "F40 wheels". La tua parola "ferrari f40" non lo troverebbe. Per questo il monitor aggiunge il nome della sezione, per esempio "F40 wheels [Ferrari ricambi e collezione]".
 

@@ -568,12 +568,13 @@ class Monitor:
 
     async def _process(self, listings: list, keywords: list, stats: CycleStats):
         await self._flush_outbox(stats)
-        matcher = Matcher(keywords, [term for _, term in self.store.excludes()], self.unit_of)
+        matcher = self._matcher(keywords)
+        always_since = self.store.always_since
         found: dict = {}
 
         def any_price(item):
             """La parola trovata senza guardare il prezzo. Lo stesso titolo torna spesso: si calcola una volta."""
-            key = (self.unit_of(item.source), item.title, item.text)
+            key = (self.unit_of(item.source), item.title, item.text, item.context)
             if key not in found:
                 found[key] = matcher.match_item(item, any_price=True)
             return found[key]
@@ -618,8 +619,9 @@ class Monitor:
                     self.store.touch_seen(row, item)
                 continue
             w = kw or found_kw
+            since = max(w.created_at, w.since, always_since.get(self.unit_of(item.source), 0))
             if (not config.NOTIFY_OLD_LISTINGS and item.created_at
-                    and item.created_at.timestamp() < max(max(w.created_at, w.since) - lookback, self._floor_for(item.source))):
+                    and item.created_at.timestamp() < max(since - lookback, self._floor_for(item.source))):
                 continue
             fp = fingerprint(item.seller, item.title)
             if kw is None:
@@ -682,7 +684,11 @@ class Monitor:
         return matches_by_source
 
     def _current_matcher(self) -> Matcher:
-        return Matcher(self.store.keywords(), [term for _, term in self.store.excludes()], self.unit_of)
+        return self._matcher(self.store.keywords())
+
+    def _matcher(self, keywords: list) -> Matcher:
+        return Matcher(keywords, [term for _, term in self.store.excludes()], self.unit_of,
+                       [term for _, term in self.store.always()], self.store.always_units)
 
     @staticmethod
     def _is_price_drop(row, item) -> bool:

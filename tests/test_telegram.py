@@ -338,6 +338,21 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
                                "12,50-20": (12.5, 20), "200-50": None, "-": None, "": None, "1e9": None}.items():
             self.assertEqual(ui.parse_prices(text), expected, text)
 
+    async def test_always_words(self):
+        first_id, first = self.store.always()[0]
+        self.assertIn(first, (await self.press("al")).edits[-1][0])
+        await self.press(f"ad:{first_id}")
+        self.assertNotIn(first, [t for _, t in self.store.always()])
+        await self.press("aa")
+        await ui.on_text(FakeUpdate(self.chat, text="jantes, wheels"), self.ctx())
+        self.assertEqual([t for _, t in self.store.always()][-2:], ["jantes", "wheels"])
+        self.store.always_units = []
+        await self.press("as:0:ebay")
+        self.assertEqual(self.store.always_units, ["ebay"])
+        query = await self.press("as:0:ebay")
+        self.assertEqual(self.store.always_units, [])
+        self.assertIn("spento", query.notice)
+
     async def test_excludes_commands(self):
         await ui.cmd_escludi(FakeUpdate(self.chat), self.ctx(["cover,", "custodia"]))
         self.assertEqual(len(self.store.excludes()), 2)
@@ -444,16 +459,16 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
             src.quota_group = None
             self.monitor.sources[src.id] = src
             self.monitor.health[src.id] = SourceHealth()
-        for data in ("m", "x", "so", "so:1", "so:99", "pr", "pr:2", "t", "k", "k:3"):
+        for data in ("m", "x", "so", "so:1", "so:99", "pr", "pr:2", "t", "k", "k:3", "al", "al:1", "aw"):
             query = await self.press(data)
-            self.assertLessEqual(len(self.buttons(query)), 10, data)
+            self.assertLessEqual(len(self.buttons(query)), 11, data)
             self.assertLess(len(query.edits[-1][0]), 4096)
 
     async def test_every_button_leads_somewhere(self):
         self.use_groups()
         self.store.add_exclude("cover")
         self.store.insert_seen(make_listing("1", "RTX <4090>"), "fp", "rtx 4090")
-        actions = {"p", "run", "ka", "ea", "ui", "kd", "ed", "mt", "fs", "fc", "on", "off", "ud", "pv", "kp", "ks", "kt", "sd"}
+        actions = {"p", "run", "ka", "ea", "aa", "ad", "as", "ui", "kd", "ed", "mt", "fs", "fc", "on", "off", "ud", "pv", "kp", "ks", "kt", "sd"}
         self.store.set_saved(CHAT_ID, "ebay:1", True)
         self.store.insert_seen(make_listing("2"), "fp2", "rtx 4090")
         seen, todo = set(), ["m"]
@@ -467,7 +482,7 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
             self.assertLess(len(query.edits[-1][0]), 4096)
             self.assertIsNone(query.notice, data)
             todo += [d for d in self.buttons(query) if d.split(":")[0] not in actions and not d.startswith("cx:1")]
-        for expected in ("so", "x", "pr", "pm:subito", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow", "cx", "cx:ok", "sa", "kw:1", "kc:1"):
+        for expected in ("so", "x", "pr", "pm:subito", "ge", "t", "s", "r", "ev", "u", "g:subito", "mk:ebay_fast", "f:ebay_slow", "cx", "cx:ok", "sa", "kw:1", "kc:1", "al", "aw"):
             self.assertIn(expected, seen)
 
     async def test_old_buttons_open_the_new_panel(self):
@@ -540,7 +555,7 @@ class TelegramUiTest(unittest.IsolatedAsyncioTestCase):
     async def test_register_handlers(self):
         app = FakeApp({"store": self.store})
         ui.register(app)
-        self.assertEqual(len(app.handlers), 21)
+        self.assertEqual(len(app.handlers), 22)
         self.assertEqual(app.error_handlers, [ui.on_error])
 
     async def test_friend_who_blocked_the_bot_is_added_and_owner_is_told(self):

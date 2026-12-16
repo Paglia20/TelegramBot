@@ -437,7 +437,8 @@ def view_keywords(ctx, page: int = 0):
     text = ("<b>Parole monitorate</b>\n\n" + "\n".join(lines or ["Nessuna parola. Aggiungine una."])
             + "\n\nTocca una parola per scegliere dove cercarla, mettere un limite di prezzo o toglierla.")
     kb = _paged([BTN(k.term[:60], callback_data=f"kw:{k.id}") for k in items], page, "k")
-    kb.append([BTN("Aggiungi parola", callback_data="ka"),
+    kb.append([BTN("Aggiungi parola", callback_data="ka")])
+    kb.append([BTN(f"Perenni ({len(store.always())})", callback_data="al"),
                BTN(f"Escluse ({len(store.excludes())})", callback_data="e")])
     kb.append(BACK)
     return fit(text), InlineKeyboardMarkup(kb)
@@ -478,6 +479,38 @@ def view_keyword_units(ctx, keyword_id: int, page: int = 0):
     if k.units:
         kb.append([BTN("Cerca in tutte le fonti", callback_data=f"kt:{k.id}")])
     kb.append([BTN("Indietro", callback_data=f"kw:{k.id}")])
+    return text, InlineKeyboardMarkup(kb)
+
+
+def always_where_text(store) -> str:
+    return ", ".join(unit_name(u) for u in store.always_units) or "nessuna fonte, quindi il filtro è spento"
+
+
+def view_always(ctx, page: int = 0):
+    """Parole perenni: si combinano sempre con le parole chiave, nelle fonti scelte."""
+    store = _store(ctx)
+    items = store.always()
+    text = (
+        "<b>Parole perenni</b>\n\nSi combinano sempre con le parole monitorate: un annuncio passa se contiene "
+        "una parola monitorata e almeno una di queste. Senza parole qui, nessun filtro.\n\n"
+        f"Valgono in: {html.escape(always_where_text(store))}.\n\nTocca una parola per toglierla.\n\n"
+        + html.escape(", ".join(t for _, t in items) or "Nessuna parola perenne.")
+    )
+    kb = _paged([BTN(f"Rimuovi: {t}"[:60], callback_data=f"ad:{i}") for i, t in items], page, "al")
+    kb.append([BTN("Aggiungi parola perenne", callback_data="aa"), BTN("Dove valgono", callback_data="aw")])
+    kb.append([BTN("Indietro", callback_data="k")])
+    return fit(text), InlineKeyboardMarkup(kb)
+
+
+def view_always_units(ctx, page: int = 0):
+    monitor, store = _monitor(ctx), _store(ctx)
+    text = (f"<b>Dove valgono le parole perenni</b>\n\nAdesso: {html.escape(always_where_text(store))}.\n\n"
+            "Tocca una fonte per aggiungerla o toglierla. Attenzione: su eBay, Subito e simili i titoli sono corti. "
+            "Lì una ricerca come pokemon non troverebbe quasi più niente.")
+    page = max(0, min(page, (len(monitor.units()) - 1) // PER_PAGE))
+    kb = _paged([BTN(("\u2705 " if u in store.always_units else "") + unit_name(u), callback_data=f"as:{page}:{u}")
+                 for u in monitor.units()], page, "aw")
+    kb.append([BTN("Indietro", callback_data="al")])
     return text, InlineKeyboardMarkup(kb)
 
 

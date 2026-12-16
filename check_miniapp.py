@@ -24,7 +24,7 @@ def check(client) -> list:
     forged = client.post("/api/login", json={"init_data": FORGED})
     other = client.post("/api/pause", json={"paused": True})
     return [
-        (page.status_code == 200 and "/app.js" in page.text, "la pagina si apre da internet"),
+        (page.status_code == 200 and 'id="lock"' in page.text, "la pagina si apre da internet"),
         (data.status_code == 401, "i dati sono chiusi a chi non è entrato da Telegram"),
         (forged.status_code == 403, "una firma falsa con il tuo id viene rifiutata"),
         (other.status_code == 401, "i comandi sono chiusi a chi non è entrato da Telegram"),

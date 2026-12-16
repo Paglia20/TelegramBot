@@ -26,7 +26,7 @@ from urllib.parse import urljoin
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 import config
-from matching import contains_phrase
+from matching import contains_phrase, normalize
 from models import FetchResult, Listing
 from sources.base import QuotaExceeded, SourceError
 from sources.common import FirstSeenClock, KeywordSource, make_client, require_readable
@@ -87,6 +87,28 @@ def find_price(text: str) -> tuple:
     others.discard(None)
     choice = asked or others
     return choice.pop() if len(choice) == 1 else (None, "")
+
+
+# --- Parole ---
+
+def model_aliases(title: str) -> str:
+    """"1999 Ferrari 355 Spider" -> "F355": sui siti Ferrari lo stesso modello si scrive con o senza la F."""
+    return " ".join(f"F{n}" for n in dict.fromkeys(re.findall(r"(?<!\d)\d{3}(?!\d)", title)))
+
+
+def _has_any(phrases: list, text: str) -> bool:
+    return any(f" {p} " in text for p in phrases)
+
+
+def is_wanted(title: str, text: str) -> bool:
+    """Vero se chi scrive cerca qualcosa invece di venderla. Il titolo conta più del testo."""
+    title, text = f" {normalize(title)} ", f" {normalize(text)} "
+    for part in (title, text):
+        if _has_any(config.FORUM_SALE_WORDS, part):
+            return False
+        if _has_any(config.FORUM_WANTED_WORDS, part):
+            return True
+    return False
 
 
 # --- Lettura delle pagine ---
@@ -224,6 +246,7 @@ class ForumSource(KeywordSource):
         self._new_since: dict = {}
         self._threads: dict = {}
         self._activity: dict = {}
+        self._title_only: set = set()  # discussioni delle sezioni "title_only"
         self._failures: dict = {}
         self._keywords: list = []
         super().__init__(client or make_client(
@@ -258,7 +281,8 @@ class ForumSource(KeywordSource):
 
     async def _search(self, url: str) -> list:
         items = parse_feed(self.name, await self.get(url, as_json=False))
-        label = next(f["label"] for f in self.feeds if f["url"] == url)
+        feed = next(f for f in self.feeds if f["url"] == url)
+        label, title_only = feed["label"], feed.get("title_only", False)
         found = [(int(m.group(1)), item) for item in items if item.title and (m := _THREAD.search(item.link))]
         dates = self._first_seen(url, [i for i, _ in found]) if self.date_is_activity else {}
         listings = []
@@ -268,12 +292,24 @@ class ForumSource(KeywordSource):
                 source=self.id, source_name=self.name, item_key=f"{self.id}:{thread_id}",
                 title=f"{item.title} [{label}]", url=item.link, origin=self.id, origin_name=self.name,
                 created_at=dates.get(thread_id, item.date), date_known=not self.date_is_activity,
-                text=excerpt if config.FORUM_MATCH_TEXT else "", excerpt=excerpt,
+                excerpt=excerpt, context=f"{item.title}\n{excerpt}",
             )
+            if title_only:
+                self._title_only.add(listing.item_key)
+            listing.text = self._searchable(listing.item_key, item.title, excerpt)
             self._activity[listing.item_key] = item.date
             listings.append(listing)
         require_readable(self.name, len(items), listings)
+        if title_only:
+            listings = [x for x in listings if not is_wanted(x.title.removesuffix(f"[{label}]"), x.excerpt)]
         return listings
+
+    def _searchable(self, item_key: str, title: str, post: str) -> str:
+        """Testo in cui cercare le parole oltre al titolo."""
+        aliases = model_aliases(title)
+        if item_key in self._title_only or not config.FORUM_MATCH_TEXT:
+            return aliases
+        return f"{aliases}\n{post}".strip()
 
     # --- 2. quali discussioni aprire ---
 
@@ -390,8 +426,9 @@ class ForumSource(KeywordSource):
                 item.price, item.currency = find_price(first.text)
         item.title = title
         item.images = first.images[: config.MAX_PHOTOS]
-        item.text = first.text if config.FORUM_MATCH_TEXT else ""
+        item.text = self._searchable(item.item_key, item.title, first.text)
         item.excerpt = first.text
+        item.context += f"\n{thread.prefix}\n{first.text}"
         if first.date:
             item.created_at, item.date_known = first.date, True
         return item
@@ -407,7 +444,8 @@ class ForumSource(KeywordSource):
             header=count, title=self._titled(item, thread), url=self._post_url(item.url, new[0].id),
             price=price, currency=currency, images=[u for p in new for u in p.images][: config.MAX_PHOTOS],
             origin=self.id, origin_name=self.name, created_at=last.date,
-            text=thread.first.text if config.FORUM_MATCH_TEXT else "", excerpt=f"{who}: {last.text}",
+            text=self._searchable(item.item_key, item.title, thread.first.text),
+            context=f"{item.context}\n{thread.prefix}\n{thread.first.text}", excerpt=f"{who}: {last.text}",
         )
 
     def _post_url(self, url: str, post_id: int) -> str:

@@ -17,7 +17,7 @@ from monitor import group_name, source_group
 from notifier import listing_keyboard
 from telegram_panel import (BTN, CLEAR_CONFIRM_SECONDS, _fmt_seconds, _monitor, _store, is_ebay, next_text, unit_name,
                             view_clear, view_ebay,
-                            view_events, view_excludes, view_frequency, view_group, view_keyword, view_keyword_units,
+                            view_always, view_always_units, view_events, view_excludes, view_frequency, view_group, view_keyword, view_keyword_units,
                             view_keywords, view_main,
                             view_members, view_more, view_move, view_priority, view_priority_reset, view_recent, view_saved,
                             view_sources,
@@ -31,6 +31,7 @@ COMMANDS = [
     BotCommand("rimuovi", "Rimuovi una parola monitorata"),
     BotCommand("escludi", "Aggiungi parole da escludere"),
     BotCommand("includi", "Togli una parola dalle esclusioni"),
+    BotCommand("perenni", "Vedi e aggiungi le parole perenni"),
     BotCommand("salvati", "Vedi gli annunci salvati"),
     BotCommand("timer", "Vedi e cambia le frequenze di controllo"),
     BotCommand("mercati", "Gestisci tutte le fonti"),
@@ -137,6 +138,11 @@ def _add_excludes(ctx, text: str) -> str:
     store = _store(ctx)
     added = [t for t in split_terms(text) if store.add_exclude(t)]
     return ("Escluse: " + ", ".join(added)) if added else "Nessuna nuova esclusione."
+
+
+def _add_always(ctx, text: str) -> str:
+    added = [t for t in split_terms(text) if _store(ctx).add_always(t)]
+    return ("Parole perenni aggiunte: " + ", ".join(added)) if added else "Nessuna nuova parola perenne."
 
 
 def parse_prices(text: str):
@@ -290,6 +296,12 @@ async def cmd_includi(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.effective_chat.send_message(f"Non più esclusa: {removed}" if removed else "Esclusione non trovata.")
 
 
+async def cmd_perenni(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if ctx.args:
+        await update.effective_chat.send_message(_add_always(ctx, " ".join(ctx.args)))
+    await _show(update, ctx, view_always, edit=False)
+
+
 async def cmd_timer(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if ctx.args:
         await update.effective_chat.send_message(_set_frequency(ctx, ctx.args[0]))
@@ -378,6 +390,9 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif awaiting == "ex":
         await update.effective_chat.send_message(_add_excludes(ctx, text))
         await _show(update, ctx, view_excludes, edit=False)
+    elif awaiting == "al":
+        await update.effective_chat.send_message(_add_always(ctx, text))
+        await _show(update, ctx, view_always, edit=False)
     elif awaiting and awaiting.startswith("price:"):
         keyword_id = int(awaiting[6:])
         await update.effective_chat.send_message(_set_prices(ctx, keyword_id, text))
@@ -393,10 +408,11 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 SCREENS = {
     "m": view_main, "x": view_more, "so": view_sources, "ge": view_ebay, "pr": view_priority,
     "pz": view_priority_reset, "t": view_timer, "s": view_status, "k": view_keywords, "e": view_excludes,
+    "al": view_always, "aw": view_always_units,
     "r": view_recent, "ev": view_events,
     "gs": view_sources, "mk": view_sources,  # pulsanti dei messaggi vecchi
 }
-PAGED_SCREENS = {"so", "pr", "t", "k", "e"}  # accettano il numero di pagina: "so:1"
+PAGED_SCREENS = {"so", "pr", "t", "k", "e", "al", "aw"}  # accettano il numero di pagina: "so:1"
 GROUP_SCREENS = {"g": view_group, "mk": view_members, "f": view_frequency}
 
 
@@ -421,7 +437,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         notice = f"{name}: accesso tolto." if name else ""
     await query.answer(notice, show_alert=len(notice) > 60) if notice else await query.answer()
 
-    if action in ("ka", "ea", "fc", "kp"):
+    if action in ("ka", "ea", "aa", "fc", "kp"):
         await update.effective_chat.send_message(_ask(ctx, action, value))
     elif action == "ui" and owner:
         await cmd_invita(update, ctx)
@@ -507,8 +523,8 @@ def _ask(ctx, action: str, value: str) -> str:
         ctx.user_data["awaiting"] = f"price:{k.id}"
         return (f"Limite di prezzo per {k.term}, in euro. Esempi:\n50-200\n-200 (fino a 200)\n50- (da 50 in su)\n"
                 "no (nessun limite)\n\nGli annunci senza prezzo arrivano comunque. /annulla per uscire.")
-    ctx.user_data["awaiting"] = "kw" if action == "ka" else "ex"
-    what = "monitorare" if action == "ka" else "escludere"
+    ctx.user_data["awaiting"] = {"ka": "kw", "aa": "al"}.get(action, "ex")
+    what = {"ka": "monitorare", "aa": "combinare sempre con quelle monitorate"}.get(action, "escludere")
     return f"Scrivi le parole da {what}, separate da virgola. /annulla per uscire."
 
 
@@ -567,6 +583,15 @@ def _press(ctx, action: str, value: str, owner: bool):
             store.set_keyword_units(k.id, [u for u in monitor.units() if u in chosen])
             notice = "" if chosen else "Nessuna fonte scelta: cerco di nuovo in tutte."
             return notice, lambda c: view_keyword_units(c, k.id, int(page))
+    if action == "ad" and value.isdigit():
+        store.remove_always(int(value))
+        return "", view_always
+    if action == "as":
+        page, _, unit = value.partition(":")
+        if page.isdigit() and unit in monitor.units():
+            chosen = set(store.always_units) ^ {unit}
+            store.always_units = [u for u in monitor.units() if u in chosen]
+            return "" if chosen else "Filtro spento: nessuna fonte scelta.", lambda c: view_always_units(c, int(page))
     if action == "ed" and value.isdigit():
         store.remove_exclude(int(value))
         return "", view_excludes
@@ -589,7 +614,7 @@ def _press(ctx, action: str, value: str, owner: bool):
             return f"{group_name(value)}: {'acceso' if action == 'on' else 'spento'}.", lambda c: view_group(c, value)
         if action == "run":
             return _run_now(ctx, value), lambda c: view_group(c, value)
-    if action in ("ka", "ea", "fc", "ui"):
+    if action in ("ka", "ea", "aa", "fc", "ui"):
         return "", None
     return "Pulsante di un vecchio messaggio: ecco il pannello aggiornato.", view_main
 
@@ -639,7 +664,7 @@ def register(app: Application):
     app.add_handler(CommandHandler("start", cmd_start))
     handlers = {
         "menu": cmd_menu, "aggiungi": cmd_aggiungi, "rimuovi": cmd_rimuovi,
-        "escludi": cmd_escludi, "includi": cmd_includi, "timer": cmd_timer, "mercati": cmd_mercati,
+        "escludi": cmd_escludi, "includi": cmd_includi, "perenni": cmd_perenni, "timer": cmd_timer, "mercati": cmd_mercati,
         "stato": cmd_stato, "salvati": cmd_salvati, "priorita": cmd_priorita, "dashboard": cmd_dashboard, "pausa": cmd_pausa, "riprendi": cmd_riprendi,
         "annulla": cmd_annulla,
     }

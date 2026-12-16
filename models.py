@@ -28,6 +28,8 @@ class Listing:
     text: str = ""
     excerpt: str = ""
     header: str = ""
+    # Solo per i forum: titolo e primo post senza l'etichetta della sezione, dove si cercano le parole perenni.
+    context: str = ""
 
     @property
     def price_text(self) -> str:

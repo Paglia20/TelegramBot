@@ -11,6 +11,7 @@ Come si entra:
 3. Il server risponde con una chiave casuale che vale qualche ora e vive solo nella memoria della pagina.
    Ogni richiesta deve portarla, e ogni volta si ricontrolla che la persona sia ancora autorizzata.
 """
+import base64
 import hashlib
 import hmac
 import json
@@ -24,9 +25,10 @@ from urllib.parse import parse_qsl, urlsplit
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
 import config
@@ -43,7 +45,7 @@ MAX_SESSIONS_PER_USER = 5
 CLOCK_TOLERANCE_SECONDS = 60
 MAX_LISTINGS = 300  # annunci mostrati al massimo in una volta
 MAX_CONNECTIONS = 40
-PUBLIC_PATHS = {"/": "GET", "/app.css": "GET", "/app.js": "GET", "/api/login": "POST"}
+PUBLIC_PATHS = {"/": "GET", "/api/login": "POST"}
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
@@ -51,12 +53,26 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Strict-Transport-Security": "max-age=31536000",
     "X-Robots-Tag": "noindex, nofollow",
-    # Nessuno script scritto dentro la pagina, e la pagina si può incorniciare solo in Telegram Web.
-    "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src https: data:; "
-        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org"
-    ),
 }
+
+
+def build_page() -> tuple:
+    """(pagina, regole CSP). Stile e script stanno dentro la pagina, così dal telefono basta una sola richiesta.
+
+    La CSP ammette solo questi due blocchi esatti, riconosciuti dalla loro impronta: uno script infilato
+    nella pagina da altri non parte. La pagina si può incorniciare solo in Telegram Web.
+    """
+    page, marks = (WEB / "app.html").read_text(encoding="utf-8"), []
+    for name, link, tag in (("app.css", '<link rel="stylesheet" href="/app.css">', "style"),
+                            ("app.js", '<script src="/app.js"></script>', "script")):
+        text = (WEB / name).read_text(encoding="utf-8")
+        if page.count(link) != 1 or f"</{tag}" in text or "<!--" in text:
+            raise ValueError(f"web/{name} non si può inserire in app.html")
+        page = page.replace(link, f"<{tag}>{text}</{tag}>")
+        marks.append("'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'")
+    return page, (f"default-src 'none'; script-src {marks[1]} https://telegram.org; style-src {marks[0]}; "
+                  "img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+                  "frame-ancestors https://web.telegram.org")
 
 
 def verify_init_data(init_data: str, bot_token: str, max_age: float, now: Optional[float] = None) -> Optional[int]:
@@ -134,6 +150,7 @@ class _Gate(BaseHTTPMiddleware):
         response = self._check(request) or await call_next(request)
         for key, value in SECURITY_HEADERS.items():
             response.headers[key] = value
+        response.headers["Content-Security-Policy"] = self.miniapp.csp
         return response
 
     def _check(self, request: Request) -> Optional[Response]:
@@ -164,14 +181,13 @@ class MiniApp:
         self._refused = 0
         self._refused_logged_at = 0.0
         self._running = None
+        self.page, self.csp = build_page()
         self.app = self._build_app()
 
     def _build_app(self) -> Starlette:
         d = self.dashboard
         routes = [
-            Route("/", self._file("app.html", "text/html"), methods=["GET"]),
-            Route("/app.css", self._file("app.css", "text/css"), methods=["GET"]),
-            Route("/app.js", self._file("app.js", "text/javascript"), methods=["GET"]),
+            Route("/", self._page, methods=["GET"]),
             Route("/api/login", self._login, methods=["POST"]),
             Route("/api/status", self._status, methods=["GET"]),
             Route("/api/listings", self._listings, methods=["GET"]),
@@ -186,6 +202,9 @@ class MiniApp:
             Route("/api/keywords", d._add_keywords, methods=["POST"]),
             Route("/api/keywords/{item_id:int}", d._edit_keyword, methods=["POST"]),
             Route("/api/keywords/{item_id:int}", d._remove_keyword, methods=["DELETE"]),
+            Route("/api/always", d._add_always, methods=["POST"]),
+            Route("/api/always/where", d._always_where, methods=["POST"]),
+            Route("/api/always/{item_id:int}", d._remove_always, methods=["DELETE"]),
             Route("/api/excludes", d._add_excludes, methods=["POST"]),
             Route("/api/excludes/{item_id:int}", d._remove_exclude, methods=["DELETE"]),
             Route("/api/markets/{market_id}", d._market, methods=["POST"]),
@@ -193,6 +212,7 @@ class MiniApp:
             Route("/api/groups/{group_id}/run", d._run_group, methods=["POST"]),
         ]
         middleware = [
+            Middleware(GZipMiddleware, minimum_size=1000, compresslevel=6),
             Middleware(TrustedHostMiddleware, allowed_hosts=[public_host(self.url) or "mini-app-spenta.invalid"],
                        www_redirect=False),
             Middleware(_Gate, miniapp=self),
@@ -207,11 +227,8 @@ class MiniApp:
         if self._running:
             await stop_app(*self._running)
 
-    @staticmethod
-    def _file(name: str, media_type: str):
-        async def serve(request: Request) -> Response:
-            return Response((WEB / name).read_text(encoding="utf-8"), media_type=media_type)
-        return serve
+    async def _page(self, request: Request) -> Response:
+        return HTMLResponse(self.page)
 
     def _note_refusal(self):
         """Un avviso ogni 10 minuti al massimo, per non riempire i log se qualcuno insiste."""
@@ -231,7 +248,8 @@ class MiniApp:
             # Stessa risposta per tutti i casi: chi prova non capisce quale controllo lo ha fermato.
             return JSONResponse({"error": "accesso rifiutato"}, status_code=403)
         log.info("Mini app: accesso di %s", "proprietario" if telegram_ui.is_owner(user_id) else f"invitato {user_id}")
-        return JSONResponse({"token": self.sessions.create(user_id)})
+        # Lo stato parte insieme alla chiave: dal telefono è un viaggio in meno sulla rete.
+        return JSONResponse({"token": self.sessions.create(user_id), "status": await self._status_for(user_id)})
 
     def _units(self) -> list:
         monitor = self.monitor
@@ -245,8 +263,11 @@ class MiniApp:
         return out
 
     async def _status(self, request: Request) -> Response:
+        return JSONResponse(await self._status_for(request.state.user_id))
+
+    async def _status_for(self, user_id: int) -> dict:
         status = await self.dashboard.status()
-        owner = telegram_ui.is_owner(request.state.user_id)
+        owner = telegram_ui.is_owner(user_id)
         status.pop("recent", None)  # la pagina Annunci usa /api/listings
         status.update(
             units=self._units(),
@@ -256,7 +277,7 @@ class MiniApp:
             events=[e for e in status["events"] if e["level"] != "INFO"][:30],
             people=self.store.users() if owner else None,
         )
-        return JSONResponse(status)
+        return status
 
     @staticmethod
     def _price(request: Request, name: str):

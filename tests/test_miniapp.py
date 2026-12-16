@@ -1,4 +1,5 @@
 """La mini app è su internet: questi test controllano soprattutto chi NON deve entrare."""
+import base64
 import hashlib
 import hmac
 import json
@@ -111,7 +112,7 @@ class DoorTest(MiniAppCase):
                     self.assertEqual(c.request(method, path, headers=JSON).status_code, 401)
                     checked += 1
         self.assertGreater(checked, 12)
-        self.assertEqual(set(module.PUBLIC_PATHS), {"/", "/app.css", "/app.js", "/api/login"})
+        self.assertEqual(set(module.PUBLIC_PATHS), {"/", "/api/login"})
 
     def test_dashboard_routes_do_not_leak_here(self):
         for path in ("/login", "/api/interval", "/docs", "/.env", "/app.js/../../config.py", "/%2e%2e/config.py"):
@@ -120,11 +121,11 @@ class DoorTest(MiniAppCase):
 
     def test_public_files_say_nothing_about_the_user(self):
         self.store.add_keyword("parola-segreta")
-        for path in ("/", "/app.css", "/app.js"):
-            res = self.client().get(path)
-            self.assertEqual(res.status_code, 200)
-            for secret in ("parola-segreta", TOKEN, "Nome & C", str(OWNER)):
-                self.assertNotIn(secret, res.text)
+        res = self.client().get("/")
+        self.assertEqual(res.status_code, 200)
+        for secret in ("parola-segreta", TOKEN, "Nome & C", f": {OWNER}"):
+            self.assertNotIn(secret, res.text)
+        self.assertNotIn(signed(), res.text)
 
     def test_wrong_keys(self):
         good = self.login().headers["Authorization"].split()[1]
@@ -200,10 +201,31 @@ class DoorTest(MiniAppCase):
             self.assertEqual(res.headers["cache-control"], "no-store")
             self.assertNotIn("access-control-allow-origin", res.headers)
 
-    def test_page_has_no_inline_code(self):
-        page = self.client().get("/").text
-        self.assertNotRegex(page, r"<script(?![^>]*\bsrc=)|<style|\son\w+=|\sstyle=")
-        self.assertNotRegex(self.client().get("/app.js").text, r"innerHTML|insertAdjacentHTML|document\.write|eval\(")
+    def test_only_our_code_can_run_in_the_page(self):
+        res = self.client().get("/")
+        scripts = re.findall(r"<script>(.*?)</script>", res.text, re.S)
+        styles = re.findall(r"<style>(.*?)</style>", res.text, re.S)
+        self.assertEqual((len(scripts), len(styles), res.text.count("<script")), (1, 1, 2))
+        for text in scripts + styles:
+            mark = base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
+            self.assertIn(f"'sha256-{mark}'", res.headers["content-security-policy"])
+        rest = res.text.replace(scripts[0], "").replace(styles[0], "")
+        self.assertNotRegex(rest, r"\son\w+=|\sstyle=")
+        self.assertNotRegex(scripts[0], r"innerHTML|insertAdjacentHTML|document\.write|eval\(")
+
+    def test_opening_takes_two_small_requests(self):
+        c = self.client()
+        page = c.get("/")
+        self.assertEqual(page.headers["content-encoding"], "gzip")
+        self.assertLess(page.num_bytes_downloaded, 20_000)
+        self.assertNotRegex(page.text, r'(src|href)="/')  # niente altro da scaricare dal bot
+        login = c.post("/api/login", json={"init_data": signed()}).json()
+        c.headers["Authorization"] = "Bearer " + login["token"]
+        self.assertEqual(set(login["status"]), set(c.get("/api/status").json()))
+        self.store.add_user(GUEST, "Luca")
+        guest = c.post("/api/login", json={"init_data": signed(GUEST)}).json()["status"]
+        self.assertEqual((guest["owner"], guest["people"]), (False, None))
+        self.assertNotIn("status", c.post("/api/login", json={"init_data": signed() + "x"}).json())
 
 
 class CommandsTest(MiniAppCase):
@@ -263,11 +285,11 @@ class CommandsTest(MiniAppCase):
         self.assertNotIn("recent", c.get("/api/status").json())
 
     def test_ebay_can_be_filtered_whole_or_by_market(self):
+        c = self.login()
         for market in ("EBAY_IT", "EBAY_DE"):
             self.monitor.sources[market] = FakeSource(market)
             self.monitor.sources[market].quota_group = "ebay"
             self.store.insert_seen(make_listing(market, market, source=market), market, "lego")
-        c = self.login()
         self.assertEqual(self.titles(c, source="ebay"), ["EBAY_DE", "EBAY_IT"])
         self.assertEqual(self.titles(c, source="EBAY_DE"), ["EBAY_DE"])
         options = c.get("/api/listings").json()["sources"]

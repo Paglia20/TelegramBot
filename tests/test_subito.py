@@ -226,7 +226,7 @@ class MonitorWithSubitoTest(unittest.IsolatedAsyncioTestCase):
 
 
 NOT_EBAY = ["subito", "marktplaats", "2dehands", "kleinanzeigen", "gumtree_uk", "willhaben", "ricardo", "catawiki",
-            "vinted", "bazos", "aukro", "sbazar", "ferrarichat", "ferrarista"]
+            "vinted", "bazos", "aukro", "sbazar", "ferrarichat", "ferrarista", "ferrarichat_ads"]
 
 
 class GroupsTest(unittest.TestCase):

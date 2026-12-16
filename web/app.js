@@ -1,7 +1,16 @@
 'use strict';
 (() => {
-  const tg = window.Telegram?.WebApp;
   const $ = (id) => document.getElementById(id);
+  // Lo script di Telegram arriva quando arriva: non lo si aspetta, perché chi sei e i colori sono già nell'indirizzo.
+  let tg = window.Telegram?.WebApp;
+  const launch = new URLSearchParams(location.hash.slice(1));
+  const initData = () => tg?.initData || launch.get('tgWebAppData') || '';
+  const sdkLoaded = tg ? Promise.resolve() : new Promise((done) => { for (const name of ['load', 'error']) $('sdk').addEventListener(name, done); });
+  try {
+    for (const [name, color] of Object.entries(JSON.parse(launch.get('tgWebAppThemeParams') || '{}'))) {
+      if (/^#[0-9a-f]{6}$/i.test(color)) document.documentElement.style.setProperty('--tg-theme-' + name.replace(/_/g, '-'), color);
+    }
+  } catch { /* senza colori si usano quelli di base */ }
   const POLL_MS = 5000;
   const PRESETS = [60, 120, 300, 600, 900, 1800, 3600];
   let token = '', state = null, offset = 0, openUnit = null, openWord = false, dragging = false, saving = false, confirming = false, touching = false;
@@ -56,11 +65,12 @@
   }
   async function login() {
     const res = await fetch('/api/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ init_data: tg.initData }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ init_data: initData() }),
     });
     if (!res.ok) return false;
-    token = (await res.json()).token;
-    return true;
+    const data = await res.json();
+    token = data.token;
+    return data;
   }
   async function api(method, path, body, retried) {
     const res = await fetch(path, {
@@ -328,6 +338,17 @@
       closeSheet(); renderWords();
     } }));
   }
+  // Le fonti in cui valgono le parole perenni. Qui "nessuna" è una scelta valida: spegne il filtro.
+  function pickAlwaysWhere() {
+    const picker = wherePicker(state.always_sources);
+    openWordSheet('Dove valgono le parole perenni',
+      el('p', { class: 'hint', text: 'Nessuna fonte: filtro spento. Su eBay, Subito e simili i titoli sono corti: lì una ricerca come pokemon non troverebbe quasi più niente.' }),
+      picker.box, el('button', { class: 'btn primary wide', type: 'button', text: 'Salva', onclick: async () => {
+        const sources = picker.chosen();
+        if (!sources && !await ask('Le parole perenni varranno ovunque, anche su eBay e Subito. Gli annunci che non le contengono non ti arriveranno. Continuo?')) return;
+        act(async () => { await api('POST', '/api/always/where', { sources }); closeSheet(); }, 'Salvato');
+      } }));
+  }
   function renderWords() {
     $('kw-where').textContent = `Cerca in: ${newWhere ? unitNames(newWhere) : 'tutte le fonti'}. Cambia`;
     const row = (name, sub, path) => el('li', {}, el('div', { class: 'grow' }, el('strong', { text: name }), sub ? el('small', { text: sub }) : null),
@@ -335,6 +356,9 @@
     fill('keywords', state.keywords.map(k => el('li', { class: 'tap' }, el('button', { class: 'row', type: 'button', onclick: () => editWord(k) },
       el('span', { class: 'grow' }, el('strong', { text: k.term }), el('small', { text: [`${k.notified} ${k.notified === 1 ? 'annuncio' : 'annunci'}`,
         k.sources ? `solo ${unitNames(k.sources)}` : 'tutte le fonti', priceText(k)].filter(Boolean).join(', ') }))))), 'Nessuna parola. Aggiungine una per iniziare.');
+    $('al-where').textContent = `Valgono in: ${state.always_sources.length ? unitNames(state.always_sources) : 'nessuna fonte (filtro spento)'}. Cambia`;
+    $('al-count').textContent = `${state.always.length} ${state.always.length === 1 ? 'parola' : 'parole'}`;
+    fill('always', state.always.map(x => row(x.term, '', '/api/always/' + x.id)), 'Nessuna parola perenne.');
     fill('excludes', state.excludes.map(x => row(x.term, '', '/api/excludes/' + x.id)), 'Nessuna parola esclusa.');
   }
   function openAd(ev, url) {
@@ -420,10 +444,14 @@
     renderSources(); renderPriority(); renderWords(); renderMore();
     if (openUnit) renderSheet();
   }
-  async function refresh() {
+  let asked = 0, shown = 0;  // su una rete lenta una risposta vecchia può arrivare dopo una nuova: si scarta
+  async function refresh(first) {
     if (!token) return;
+    const turn = ++asked;
     try {
-      const s = await api('GET', '/api/status');
+      const s = first || await api('GET', '/api/status');
+      if (turn < shown) return;
+      shown = turn;
       offset = s.now - Date.now() / 1000;
       state = s;
       $('lock').hidden = true; $('app').hidden = false;
@@ -454,7 +482,7 @@
   $('reset').addEventListener('click', async () => {
     if (await ask("Tornare all'ordine iniziale? Il tuo ordine va perso.")) act(() => api('POST', '/api/priority', { reset: true }), 'Ordine iniziale ripristinato');
   });
-  for (const [form, input, path, word] of [['kw-form', 'kw', '/api/keywords', 'Aggiunte'], ['ex-form', 'ex', '/api/excludes', 'Escluse']]) {
+  for (const [form, input, path, word] of [['kw-form', 'kw', '/api/keywords', 'Aggiunte'], ['ex-form', 'ex', '/api/excludes', 'Escluse'], ['al-form', 'al', '/api/always', 'Aggiunte']]) {
     $(form).addEventListener('submit', (ev) => {
       ev.preventDefault();
       const terms = $(input).value.trim();
@@ -462,6 +490,7 @@
     });
   }
   $('kw-where').addEventListener('click', pickNewWhere);
+  $('al-where').addEventListener('click', pickAlwaysWhere);
   $('ads-all').addEventListener('click', () => showSaved(false));
   $('ads-saved').addEventListener('click', () => showSaved(true));
   let typing;
@@ -487,15 +516,28 @@
   });
 
   async function start() {
-    tg?.ready?.(); tg?.expand?.();
-    tg?.BackButton?.onClick?.(closeSheet);
+    sdkLoaded.then(() => {
+      tg = window.Telegram?.WebApp;
+      tg?.ready?.(); tg?.expand?.();
+      tg?.BackButton?.onClick?.(closeSheet);
+      if (!$('sheet').hidden) tg?.BackButton?.show?.();
+    });
     go('sources');
-    if (!tg?.initData) { lock('Apri la dashboard da Telegram', 'Questa pagina funziona solo dentro il bot.'); return; }
+    if (!initData()) await sdkLoaded;
+    if (!initData()) { lock('Apri la dashboard da Telegram', 'Questa pagina funziona solo dentro il bot.'); return; }
+    let first;
     try {
-      if (!await login()) { lock('Accesso rifiutato', 'Chiudi e riapri la dashboard dal bot. Se succede ancora, non sei tra le persone autorizzate.'); return; }
+      first = await login();
+      if (!first) { lock('Accesso rifiutato', 'Chiudi e riapri la dashboard dal bot. Se succede ancora, non sei tra le persone autorizzate.'); return; }
     } catch { lock('Il bot non risponde', 'Controlla che sia acceso, poi chiudi e riapri.'); return; }
-    await refresh();
-    setInterval(() => { if (!document.hidden && !saving) refresh(); }, POLL_MS);
+    await refresh(first.status);
+    let polling = false;
+    setInterval(async () => {
+      if (document.hidden || saving || polling) return;
+      polling = true;
+      await refresh();
+      polling = false;
+    }, POLL_MS);
     setInterval(() => { if (state && !document.hidden) for (const n of document.querySelectorAll('[data-live]')) n.textContent = n.live(); }, 1000);
     for (const [name, down] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) {
       document.addEventListener(name, () => { if (down) touching = true; else setTimeout(() => { touching = false; }, 60); }, true);

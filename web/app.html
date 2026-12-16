@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Monitor</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script id="sdk" async src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -36,6 +36,11 @@
       <form id="kw-form" class="add"><input id="kw" autocomplete="off" maxlength="300" placeholder="Es. ferrari f40, lego technic" aria-label="Parole da cercare"><button class="btn primary">Aggiungi</button></form>
       <button id="kw-where" class="where" type="button"></button>
       <ul id="keywords" class="list"></ul>
+      <h2>Parole perenni</h2>
+      <p class="hint">Si combinano sempre con le parole cercate: un annuncio passa se ha una parola cercata e almeno una di queste. Senza parole qui, nessun filtro.</p>
+      <form id="al-form" class="add"><input id="al" autocomplete="off" maxlength="300" placeholder="Es. parts, pièces, vends" aria-label="Parole perenni da aggiungere"><button class="btn primary">Aggiungi</button></form>
+      <button id="al-where" class="where" type="button"></button>
+      <details><summary><span>Elenco</span><small id="al-count"></small></summary><ul id="always" class="list"></ul></details>
       <h2>Parole escluse</h2>
       <p class="hint">Un annuncio con una di queste parole nel titolo viene ignorato.</p>
       <form id="ex-form" class="add"><input id="ex" autocomplete="off" maxlength="300" placeholder="Es. cover, custodia" aria-label="Parole da escludere"><button class="btn primary">Escludi</button></form>

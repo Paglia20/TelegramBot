@@ -90,7 +90,10 @@ def exclusion_choices(title: str, keywords: Iterable[Keyword]) -> list:
 
 class Matcher:
     def __init__(self, keywords: Iterable[Keyword], excludes: Iterable[str],
-                 unit_of: Optional[Callable[[str], str]] = None):
+                 unit_of: Optional[Callable[[str], str]] = None, always: Iterable[str] = (),
+                 always_units: Iterable[str] = ()):
+        self.always = [n for n in map(normalize, always) if n]
+        self.always_units = set(always_units)
         self.unit_of = unit_of or (lambda source: source)
         self.keywords = sorted(keywords, key=lambda k: len(k.norm), reverse=True)
         self.excludes = [normalize(e) for e in excludes if normalize(e)]
@@ -105,12 +108,19 @@ class Matcher:
                 return kw
         return None
 
+    def has_always(self, item) -> bool:
+        """Vero se l'annuncio contiene una parola perenne, o se per la sua fonte non servono."""
+        if not self.always or self.unit_of(item.source) not in self.always_units:
+            return True
+        text = f" {normalize(item.context or item.title)} "
+        return any(f" {word} " in text for word in self.always)
+
     def match_item(self, item, any_price: bool = False) -> Optional[Keyword]:
         """Come match, ma rispetta le fonti e i limiti di prezzo di ogni parola (any_price li ignora).
 
         Per i forum guarda anche il testo del post. Le esclusioni valgono sul titolo.
         """
-        if self.excluded_by(item.title):
+        if self.excluded_by(item.title) or not self.has_always(item):
             return None
         unit, parsed = self.unit_of(item.source), _Title(item.title)
         usable = [kw for kw in self.keywords if kw.covers(unit) and (any_price or price_allowed(kw, item))]

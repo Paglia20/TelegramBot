@@ -86,6 +86,17 @@ class LocalAccessTest(DashboardTestCase):
         self.assertEqual(c.delete("/api/keywords/999", headers=JSON).status_code, 404)
         self.assertEqual(c.delete("/api/keywords/abc", headers=JSON).status_code, 404)
 
+    def test_always(self):
+        c = self.client()
+        c.post("/api/always", json={"terms": "jantes, wheels"}, headers=JSON)
+        status = c.get("/api/status").json()
+        self.assertEqual([x["term"] for x in status["always"]][-2:], ["jantes", "wheels"])
+        self.assertEqual(c.delete(f"/api/always/{status['always'][0]['id']}", headers=JSON).status_code, 200)
+        self.assertEqual(len(self.store.always()), len(status["always"]) - 1)
+        for sources, code, expected in (([], 200, []), (["ebay"], 200, ["ebay"]), (["boh"], 400, ["ebay"]), (None, 200, self.monitor.units())):
+            self.assertEqual(c.post("/api/always/where", json={"sources": sources}, headers=JSON).status_code, code)
+            self.assertEqual(self.store.always_units, expected)
+
     def test_excludes(self):
         c = self.client()
         c.post("/api/excludes", json={"terms": "cover, custodia"}, headers=JSON)
@@ -223,6 +234,17 @@ class LocalAccessTest(DashboardTestCase):
             time.sleep(0.3)
             c.get("/api/status")
         self.assertEqual(len(calls), 2)
+
+    def test_slow_ebay_does_not_hold_the_page(self):
+        async def slow(auth):
+            await asyncio.sleep(30)
+
+        self.dashboard.auth = object()
+        with mock.patch("dashboard.get_rate_limits", slow):
+            started = time.monotonic()
+            quota = self.client().get("/api/status").json()["quota"]
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(quota["source"], "stima locale")
 
     def test_failed_quota_reading_keeps_the_last_good_value(self):
         calls, patcher = self.fake_quota(remaining=4200)

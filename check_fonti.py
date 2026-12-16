@@ -4,7 +4,7 @@ Uso:
   python check_fonti.py "ferrari f40"              (tutte le nuove fonti)
   python check_fonti.py "ferrari f40" olx          (solo una)
 Fonti: marktplaats, 2dehands, olx, kleinanzeigen, gumtree, willhaben, ricardo, catawiki, vinted,
-bazos, aukro, sbazar, ferrarichat, ferrarista. Per eBay usa check_ebay.py.
+bazos, aukro, sbazar, ferrarichat, ferrarista, ferrarichat_ads. Per eBay usa check_ebay.py.
 Fa una ricerca vera per fonte e mostra i primi annunci letti.
 """
 import asyncio
@@ -19,6 +19,7 @@ from sources.base import QuotaExceeded
 from sources.aukro import AukroSource
 from sources.bazos import BazosSource
 from sources.catawiki import CatawikiSource
+from sources.ferrarichat_ads import FerrariChatAdsSource
 from sources.forum import ForumSource
 from sources.gumtree import GumtreeSource
 from sources.kleinanzeigen import KleinanzeigenSource
@@ -44,6 +45,7 @@ BUILDERS = {
     "sbazar": SbazarSource,
     "ferrarichat": lambda: ForumSource("ferrarichat"),
     "ferrarista": lambda: ForumSource("ferrarista"),
+    "ferrarichat_ads": FerrariChatAdsSource,
 }
 
 

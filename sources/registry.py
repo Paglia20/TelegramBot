@@ -11,7 +11,7 @@ from typing import Optional
 import httpx
 
 import config
-from sources import (aukro, bazos, catawiki, forum, gumtree, kleinanzeigen, marktplaats, olx, ricardo, sbazar,
+from sources import (aukro, bazos, catawiki, ferrarichat_ads, forum, gumtree, kleinanzeigen, marktplaats, olx, ricardo, sbazar,
                      subito, vinted, willhaben)
 from sources.ebay import EbayAuth, EbaySource
 
@@ -49,7 +49,7 @@ def build_sources(ebay_client: httpx.AsyncClient) -> BuiltSources:
     for src in ebay_sources:
         built.sources[src.id] = src
     for module in (subito, marktplaats, olx, kleinanzeigen, gumtree, willhaben, ricardo, catawiki, vinted,
-                   bazos, aukro, sbazar, forum):
+                   bazos, aukro, sbazar, forum, ferrarichat_ads):
         for src in module.create():
             built.sources[src.id] = src
             built.clients.append(src.client)

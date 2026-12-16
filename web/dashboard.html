@@ -338,6 +338,17 @@ a:hover { text-decoration: underline; }
         </div>
       </section>
       <section class="card">
+        <div class="card-head"><h2>Parole perenni</h2><span class="count" id="al-count"></span></div>
+        <div class="card-body">
+          <form class="add" id="al-form" autocomplete="off">
+            <input class="input" id="al-input" placeholder="Es. parts, pièces, vends" aria-label="Nuove parole perenni" maxlength="400">
+            <button class="btn" type="submit">Aggiungi</button>
+          </form>
+          <div class="chips" id="always"></div>
+          <div class="sub" style="margin-top:12px" id="al-where"></div>
+        </div>
+      </section>
+      <section class="card">
         <div class="card-head"><h2>Parole escluse</h2><span class="count" id="e-count"></span></div>
         <div class="card-body">
           <form class="add" id="e-form" autocomplete="off">
@@ -644,6 +655,15 @@ a:hover { text-decoration: underline; }
       el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Rimuovi ' + k.term, html: ICONS.close,
         onclick: () => act(() => api('DELETE', '/api/keywords/' + k.id), `Rimossa: ${k.term}`) }))));
   }
+  function renderAlways(s) {
+    $('al-count').textContent = s.always.length ? String(s.always.length) : '';
+    $('always').replaceChildren(...(s.always.length ? s.always.map(x => el('span', { class: 'chip' },
+      el('span', { class: 't', text: x.term }),
+      el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Togli ' + x.term, html: ICONS.close,
+        onclick: () => act(() => api('DELETE', '/api/always/' + x.id), `Tolta: ${x.term}`) }))) : [el('div', { class: 'empty', text: 'Nessuna parola perenne.' })]));
+    $('al-where').textContent = 'Un annuncio passa se ha una parola monitorata e almeno una di queste. Vale in: '
+      + (s.always_source_names.join(', ') || 'nessuna fonte, filtro spento') + '. Le fonti si scelgono dalla mini app o da /menu.';
+  }
   function renderExcludes(s) {
     $('e-count').textContent = s.excludes.length ? String(s.excludes.length) : '';
     const box = $('excludes');
@@ -688,7 +708,7 @@ a:hover { text-decoration: underline; }
 
   function render(s) {
     renderHeader(s); renderQuota(s); renderTiles(s); renderMarkets(s);
-    renderKeywords(s); renderExcludes(s); renderRecent(s); renderEvents(s);
+    renderKeywords(s); renderAlways(s); renderExcludes(s); renderRecent(s); renderEvents(s);
   }
 
   async function refresh() {
@@ -741,6 +761,14 @@ a:hover { text-decoration: underline; }
     act(() => api('POST', '/api/excludes', { terms: v }), r => {
       $('e-input').value = '';
       return r.added.length ? 'Escluse: ' + r.added.join(', ') : 'Nessuna nuova esclusione';
+    });
+  });
+  $('al-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const v = $('al-input').value.trim();
+    if (v) act(() => api('POST', '/api/always', { terms: v }), r => {
+      $('al-input').value = '';
+      return r.added.length ? 'Aggiunte: ' + r.added.join(', ') : 'Già presente';
     });
   });
   $('ev-filter').addEventListener('change', () => state && renderEvents(state));
