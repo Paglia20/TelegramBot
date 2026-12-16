@@ -52,8 +52,11 @@ class SbazarSource(KeywordSource):
     def __init__(self, client=None):
         super().__init__(client or make_client(language="cs-CZ,cs;q=0.9,en;q=0.5"))
 
-    async def _search(self, term: str) -> list:
-        data = await self.get(API, {"phrase": term, "limit": str(config.SBAZAR_PAGE_SIZE), "sort": "-create_date"})
+    paged = True
+
+    async def _search(self, term: str, page: int = 1) -> list:
+        data = await self.get(API, {"phrase": term, "limit": str(config.SBAZAR_PAGE_SIZE), "sort": "-create_date",
+                                    **({"offset": str((page - 1) * config.SBAZAR_PAGE_SIZE)} if page > 1 else {})})
         items = data.get("results") if isinstance(data, dict) else None
         if not isinstance(items, list):
             raise SourceError("Sbazar.cz: manca 'results' nella risposta, il formato potrebbe essere cambiato")

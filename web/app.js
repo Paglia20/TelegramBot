@@ -149,6 +149,7 @@
     if (state.missing_credentials) notes.push('Mancano le credenziali eBay nel file .env: eBay è spento.');
     if (!state.keywords.length) notes.push('Nessuna parola da cercare. Aggiungine una dalla scheda Parole.');
     if (state.outbox?.pending) notes.push(`${state.outbox.pending} notifiche in coda: Telegram non le ha ancora accettate.`);
+    if (state.windows.high.length) notes.push(`Recupero alto su ${state.windows.high.join(', ')}. Va bene per una prova: quando hai finito, riportalo basso dalla scheda della fonte.`);
     $('notice').replaceChildren(...notes.map(t => el('div', { class: 'alert', text: t })));
     const parts = { bad: [], on: [], off: [] };
     for (const u of state.units) {
@@ -193,15 +194,43 @@
     }
     return el('ul', { class: 'list' }, ...rows);
   }
+  // Finestra di recupero: uno slider a scatti. Si salva quando lo si lascia, non mentre si muove.
+  function windowCard(u) {
+    const { steps, safe, help, warning } = state.windows;
+    const high = (i) => !steps[i].seconds || steps[i].seconds > safe;
+    const now = Math.max(0, steps.findIndex(s => s.seconds === (u.window ?? u.window_default)));
+    const value = el('strong', {}), alert = el('div', { class: 'alert', text: warning });
+    const slider = el('input', { class: 'slider', type: 'range', min: 0, max: steps.length - 1, step: 1, 'aria-label': 'Recupero di ' + u.name });
+    const show = (i) => {
+      value.textContent = steps[i].text + (u.window == null && i === now ? ' (predefinito)' : '');
+      slider.setAttribute('aria-valuetext', steps[i].text);
+      alert.classList.toggle('strong', high(i));
+    };
+    const save = (seconds, text) => act(() => api('POST', '/api/windows/' + u.id, { seconds }), `${u.name}: recupero ${text}`);
+    slider.value = now; show(now);
+    slider.addEventListener('input', () => show(Number(slider.value)));
+    slider.addEventListener('change', async () => {
+      const i = Number(slider.value);
+      if (high(i) && !await ask(`Recupero ${steps[i].text} per ${u.name}? ${warning}`)) { slider.value = now; show(now); slider.blur(); return; }
+      slider.blur();
+      save(steps[i].seconds, steps[i].text);
+    });
+    return el('div', { class: 'card window' },
+      el('div', { class: 'window-head' }, el('strong', { text: 'Recupero' }), value), slider,
+      el('div', { class: 'window-ends' }, el('span', { text: steps[0].text }), el('span', { text: steps[steps.length - 1].text })),
+      el('p', { class: 'hint', text: help }), u.window_limits ? el('p', { class: 'hint', text: u.window_limits }) : null, alert,
+      u.window == null ? null : el('button', { class: 'link', type: 'button', text: 'Torna al valore predefinito', onclick: () => save(null, 'predefinito') }));
+  }
   function renderSheet() {
     const u = openUnit && state.units.find(x => x.id === openUnit);
     if (!u) { closeSheet(); return; }
-    if (document.activeElement?.tagName === 'SELECT') return;  // menu aperto: non ridisegnare
+    if (document.activeElement?.tagName === 'SELECT' || document.activeElement?.type === 'range') return;  // scelta in corso: non ridisegnare
     const groups = u.groups.map(group), single = u.markets.length === 1;
     $('sheet-title').textContent = u.name;
     const error = single && market(u.markets[0]).state === 'error' ? market(u.markets[0]).last_error : '';
     $('sheet-body').replaceChildren(
       ...groups.flatMap((g, i) => [i ? el('h2', { text: g.name }) : null, groupCard(g, single)]).filter(Boolean),
+      ...(u.position ? [windowCard(u)] : []),
       ...(error ? [el('p', { class: 'hint', text: 'Ultimo errore: ' + error })] : []),
       ...(u.position ? [el('button', { class: 'btn wide', type: 'button', text: `Priorità ${u.position}: cambia`, onclick: () => { closeSheet(); go('priority'); } })] : []));
   }

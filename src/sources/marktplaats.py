@@ -6,9 +6,12 @@ SORT_INDEX decrescente = più recenti prima. Il sito non dà una data precisa (s
 "Gisteren"), quindi usiamo FirstSeenClock (vedi sources/common.py).
 Gli annunci a pagamento ("DAGTOPPER") compaiono in cima anche se vecchi: il controllo per ID
 li riconosce, e se sono vecchi li ha già visti la prima lettura.
+Il giorno scritto dal sito serve solo a page(), per recuperare gli annunci vecchi.
 """
 
+from datetime import date, datetime, time, timedelta
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import config
 from models import Listing
@@ -39,6 +42,27 @@ def _image(item: dict) -> list:
     if not images:
         images = ["https:" + u if u.startswith("//") else u for u in item.get("imageUrls") or []]
     return images[: config.MAX_PHOTOS]
+
+
+_MONTHS = {m: i for i, m in enumerate(
+    ("jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"), start=1)}
+_DAYS_AGO = {"vandaag": 0, "gisteren": 1, "eergisteren": 2}
+_AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+
+
+def end_of_day(text, now: Optional[datetime] = None) -> datetime:
+    """"Gisteren" o "9 dec 26" -> la fine di quel giorno (mai nel futuro). Se non si capisce: molto vecchio."""
+    now = (now or datetime.now(_AMSTERDAM)).astimezone(_AMSTERDAM)
+    parts = str(text or "").lower().replace(".", "").split()
+    if len(parts) == 1 and parts[0] in _DAYS_AGO:
+        day = now.date() - timedelta(days=_DAYS_AGO[parts[0]])
+    else:
+        try:
+            year = int(parts[2])
+            day = date(year + 2000 if year < 100 else year, _MONTHS[parts[1]], int(parts[0]))
+        except (IndexError, KeyError, ValueError):
+            return FirstSeenClock.OLD
+    return min(now, datetime.combine(day + timedelta(days=1), time.min, _AMSTERDAM))
 
 
 class MarktplaatsSource(KeywordSource):
@@ -84,18 +108,35 @@ class MarktplaatsSource(KeywordSource):
             date_known=False,
         )
 
+    paged = True
+    day_dates = True
+
     async def _search(self, term: str) -> list:
+        items = await self._read(term, 1)
+        stamps = self.clock.stamp(term, [i.get("itemId") for i in items if i.get("itemId")])
+        return self._listings(items, stamps)
+
+    async def page(self, term: str, number: int) -> tuple:
+        """Le pagine vecchie usano il giorno scritto dal sito, che l'elenco normale non può usare perché troppo vago."""
+        items = await self._read(term, number)
+        self.clock.stamp_old(term, [i.get("itemId") for i in items if i.get("itemId")])
+        stamps = {i.get("itemId"): end_of_day(i.get("date")) for i in items}
+        return self._listings(items, stamps), len(items) >= config.MARKTPLAATS_PAGE_SIZE
+
+    async def _read(self, term: str, page: int) -> list:
         data = await self.get(f"{self.base}/lrp/api/search", {
             "query": term,
             "limit": str(config.MARKTPLAATS_PAGE_SIZE),
-            "offset": "0",
+            "offset": str((page - 1) * config.MARKTPLAATS_PAGE_SIZE),
             "sortBy": "SORT_INDEX",
             "sortOrder": "DECREASING",
         })
         items = data.get("listings") if isinstance(data, dict) else None
         if not isinstance(items, list):
             raise self._format_error()
-        stamps = self.clock.stamp(term, [i.get("itemId") for i in items if i.get("itemId")])
+        return items
+
+    def _listings(self, items: list, stamps: dict) -> list:
         listings = [x for x in (self.to_listing(i, stamps) for i in items) if x]
         require_readable(self.name, len(items), listings)
         return listings

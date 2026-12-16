@@ -34,7 +34,7 @@ from starlette.routing import Route
 import config
 import telegram_ui
 from dashboard import MAX_BODY_BYTES, ApiError, Dashboard, serve_app, stop_app
-from monitor import source_group
+from monitor import WINDOW_HELP, WINDOW_WARNING, source_group, window_text
 from telegram_panel import unit_name
 
 log = logging.getLogger(__name__)
@@ -209,6 +209,7 @@ class MiniApp:
             Route("/api/excludes/{item_id:int}", d._remove_exclude, methods=["DELETE"]),
             Route("/api/markets/{market_id}", d._market, methods=["POST"]),
             Route("/api/groups/{group_id}", d._group, methods=["POST"]),
+            Route("/api/windows/{unit}", d._window, methods=["POST"]),
             Route("/api/groups/{group_id}/run", d._run_group, methods=["POST"]),
         ]
         middleware = [
@@ -259,7 +260,9 @@ class MiniApp:
             ids = monitor.unit_members(unit)
             groups = dict.fromkeys(source_group(monitor.sources[sid]) for sid in ids)
             out.append({"id": unit, "name": unit_name(unit), "markets": ids, "groups": list(groups),
-                        "position": active.index(unit) + 1 if unit in active else 0})
+                        "position": active.index(unit) + 1 if unit in active else 0,
+                        "window": monitor.store.windows.get(unit), "window_default": monitor.default_window(unit),
+                        "window_limits": monitor.window_limits(unit)})
         return out
 
     async def _status(self, request: Request) -> Response:
@@ -271,6 +274,9 @@ class MiniApp:
         status.pop("recent", None)  # la pagina Annunci usa /api/listings
         status.update(
             units=self._units(),
+            windows={"steps": [{"seconds": s, "text": window_text(s)} for s in config.WINDOWS],
+                     "safe": config.WINDOW_SAFE_SECONDS, "help": WINDOW_HELP, "warning": WINDOW_WARNING,
+                     "high": [unit_name(u) for u in self.monitor.high_windows()]},
             custom_priority=bool(self.store.source_order),
             unavailable=config.UNAVAILABLE_SOURCES,
             owner=owner,

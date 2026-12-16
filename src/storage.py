@@ -166,6 +166,24 @@ class Storage:
         """Frequenza scelta dall'utente per un gruppo di fonti, None se non l'ha cambiata."""
         return self._get("group_intervals", {}).get(group)
 
+    @property
+    def windows(self) -> dict:
+        """Fonte -> finestra di recupero in secondi (0 = senza limite). Chi manca usa quella predefinita."""
+        return self._get("windows", {})
+
+    def set_window(self, unit: str, seconds: Optional[int]):
+        windows = {u: s for u, s in self.windows.items() if u != unit}
+        self._set("windows", windows if seconds is None else {**windows, unit: int(seconds)})
+
+    @property
+    def window_done(self) -> list:
+        """Ricerche ("fonte|parola") di cui sono già state lette le pagine vecchie."""
+        return self._get("window_done", [])
+
+    @window_done.setter
+    def window_done(self, keys: list):
+        self._set("window_done", list(keys))
+
     def group_memory(self, group: str) -> list:
         """Fonti che erano accese quando il gruppo è stato spento tutto insieme."""
         return self._get("group_memory", {}).get(group, [])

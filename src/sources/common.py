@@ -64,6 +64,12 @@ class FirstSeenClock:
                 del known[key]
         return result
 
+    def stamp_old(self, term: str, ids: list):
+        """Annunci letti nelle pagine vecchie: se ricompaiono in prima pagina non sono novità."""
+        known = self._known.setdefault(term, {})
+        for item_id in ids:
+            known.setdefault(item_id, self.OLD)
+
     def forget_except(self, terms: list):
         self._known = {t: v for t, v in self._known.items() if t in terms}
 
@@ -176,6 +182,11 @@ class KeywordSource(Source):
     async def search_extra(self, term: str) -> list:
         """Una sola ricerca in più, fuori dal giro normale."""
         return await self._search(term)
+
+    async def page(self, term: str, number: int) -> tuple:
+        """(annunci, ce ne sono altre). number parte da 1."""
+        listings = await self._search(term, number)
+        return listings, bool(listings)
 
     def _forget(self, terms: list):
         pass

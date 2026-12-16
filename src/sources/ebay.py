@@ -172,6 +172,14 @@ class EbaySource(Source):
         listings = [x for x in map(self._to_listing, await self._search(_clean_term(term), offset=0)) if x]
         return self._outside_covered(listings) if self.world else listings
 
+    paged = True
+
+    async def page(self, term: str, number: int) -> tuple:
+        size = config.EBAY_PAGE_SIZE_LARGE
+        items = await self._search(_clean_term(term), offset=(number - 1) * size, limit=size)
+        listings = [x for x in map(self._to_listing, items) if x]
+        return self._outside_covered(listings) if self.world else listings, len(items) >= size
+
     @staticmethod
     def _outside_covered(listings: list) -> list:
         return [x for x in listings if x.location_country and x.location_country not in COVERED_COUNTRIES]

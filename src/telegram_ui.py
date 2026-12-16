@@ -21,7 +21,7 @@ from telegram_panel import (BTN, CLEAR_CONFIRM_SECONDS, _fmt_seconds, _monitor, 
                             view_keywords, view_main,
                             view_members, view_more, view_move, view_priority, view_priority_reset, view_recent, view_saved,
                             view_sources,
-                            view_status, view_timer, view_users)
+                            view_status, view_timer, view_users, view_window, view_window_confirm, window_line)
 
 log = logging.getLogger(__name__)
 
@@ -607,6 +607,15 @@ def _press(ctx, action: str, value: str, owner: bool):
         seconds, _, gid = value.partition(":")
         if gid in monitor.groups() and seconds.isdigit():
             return _set_frequency(ctx, seconds, gid), lambda c: view_group(c, gid)
+    if action == "wi" and value in monitor.units():
+        return "", lambda c: view_window(c, value)
+    if action in ("ws", "wc"):
+        seconds, _, unit = value.partition(":")
+        if unit in monitor.units() and (seconds == "d" or (seconds.isdigit() and int(seconds) in config.WINDOWS)):
+            if action == "wc":
+                return "", lambda c: view_window_confirm(c, int(seconds), unit)
+            monitor.set_window(unit, None if seconds == "d" else int(seconds))
+            return f"{unit_name(unit)}: recupero {window_line(monitor, unit)}.", lambda c: view_window(c, unit)
     if value in monitor.groups():
         if action in GROUP_SCREENS:
             return "", lambda c: GROUP_SCREENS[action](c, value)

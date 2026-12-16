@@ -198,6 +198,28 @@ Aspettati pochi annunci nuovi: la ricerca semplice è ordinata dal più recente 
 
 Se allarghi una parola ad altre fonti o alzi il limite di prezzo, non ti arrivano gli annunci vecchi: solo quelli nuovi da lì in poi.
 
+### Recupero: quanto tornare indietro
+
+Di base il monitor ti manda solo le novità: dopo uno spegnimento recupera al massimo 2 ore dai siti e 3 giorni dai forum, e per una parola appena aggiunta parte da quel momento. Nella scheda di ogni fonte puoi scegliere un altro valore: 2 ore, 6 ore, 24 ore, 3 giorni, 1 settimana, 1 mese, 1 anno o sempre. Nella mini app è uno slider, in /menu sono pulsanti. eBay ha un valore solo per tutti i mercati.
+
+Con un valore scelto ti arrivano tutti gli annunci di quel periodo che non hai ancora ricevuto, anche per le parole appena aggiunte e dopo Clear Database. Con "Predefinito" torni al comportamento di base.
+
+**Nell'uso normale tieni un valore basso, fino a 3 giorni. Quelli alti servono solo per una prova.** Il monitor legge più pagine, quindi il sito può bloccarlo, e possono arrivare centinaia di messaggi. Per contenere il rischio:
+
+- legge una pagina vecchia per giro, al massimo 10 per parola (`WINDOW_MAX_PAGES`); su eBay 3 da 200 annunci per mercato;
+- invia 10 annunci vecchi per volta (`WINDOW_SEND_PER_CYCLE`), e quelli appena usciti passano davanti;
+- se riporti il valore in basso, quelli vecchi ancora in attesa non partono più.
+
+Non tutti i siti permettono di tornare indietro quanto vuoi, quindi "sempre" vuol dire "fin dove arrivo":
+
+| Fonte | Fin dove arrivo |
+| --- | --- |
+| eBay, Subito, Kleinanzeigen, Willhaben, Catawiki, Sbazar | pagine vecchie, fino al limite |
+| Marktplaats, 2dehands | come sopra, ma dalle 24 ore in su: il sito dice solo il giorno |
+| Vinted | annunci vecchi solo con "sempre": il sito non dice la data |
+| Ricardo, Aukro, Bazoš, Gumtree | solo la prima pagina |
+| Forum e FerrariChat Ads | solo quello che il sito mostra nel feed o nella pagina |
+
 ## Come lavora il monitor
 
 - **Gruppi di fonti.** Ogni fonte, o gruppo di fonti, ha un suo giro indipendente. Se un sito è lento o bloccato, gli altri vanno avanti.

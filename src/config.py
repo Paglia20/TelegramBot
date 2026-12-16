@@ -229,7 +229,7 @@ EURO_RATES = {
 
 MAX_PHOTOS = 4
 MAX_NOTIFICATIONS_PER_CYCLE = None
-MAX_BACKLOG = 300
+MAX_BACKLOG = 3000
 
 DASHBOARD_ENABLED = True
 DASHBOARD_PUBLIC_URL = os.getenv("DASHBOARD_PUBLIC_URL", "").strip().rstrip("/")
@@ -253,6 +253,15 @@ NOTIFY_OLD_LISTINGS = False
 MAX_CATCHUP_HOURS = 2
 # I forum sono lenti (pochi annunci al giorno): con 2 ore si perderebbe quasi tutto ciò che esce a bot spento.
 FORUM_CATCHUP_HOURS = 72
+# Finestra di recupero scelta dall'utente per una fonte: arrivano tutti gli annunci di quel periodo non ancora
+# ricevuti, anche per le parole appena aggiunte. Secondi, 0 = senza limite. Senza scelta valgono le due righe sopra.
+WINDOWS = [7200, 6 * 3600, 86400, 3 * 86400, 7 * 86400, 30 * 86400, 365 * 86400, 0]
+WINDOW_SAFE_SECONDS = 3 * 86400   # oltre questo valore le schermate avvisano: solo per prova
+# Per arrivare più indietro della prima pagina se ne leggono altre, una per giro, con questo limite per parola.
+WINDOW_MAX_PAGES = 10
+EBAY_WINDOW_MAX_PAGES = 3         # da 200 annunci l'una, per ogni mercato
+WINDOW_SOURCES_PER_CYCLE = 3      # mercati dello stesso gruppo che leggono pagine vecchie nello stesso giro
+WINDOW_SEND_PER_CYCLE = 10        # annunci vecchi inviati per volta: quelli appena usciti passano davanti
 
 # Fuso orario per le date mostrate nelle notifiche.
 DISPLAY_TIMEZONE = "Europe/Rome"

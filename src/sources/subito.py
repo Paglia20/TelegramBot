@@ -196,9 +196,9 @@ class SubitoSource(Source):
         except (TypeError, ValueError):
             return None
 
-    async def _list(self, term: str, lim: int) -> tuple:
+    async def _list(self, term: str, lim: int, start: int = 0) -> tuple:
         lim = max(1, min(lim, config.SUBITO_MAX_PAGE_SIZE))
-        data = await self._get(API_ROOT, self._params(term, lim))
+        data = await self._get(API_ROOT, self._params(term, lim, start))
         ads = data.get("ads")
         if not isinstance(ads, list):
             raise SourceError("Subito.it: manca l'elenco 'ads' nella risposta, il formato potrebbe essere cambiato")
@@ -207,7 +207,7 @@ class SubitoSource(Source):
             total = int(data.get("count_all") or 0)
         except (TypeError, ValueError):
             total = 0
-        if not ads and total > 0:
+        if not ads and total > start:
             raise SourceError(f"Subito.it: dice {total} risultati ma l'elenco è vuoto, il formato potrebbe essere cambiato")
         if ads and not any(to_listing(ad) for ad in ads):
             raise SourceError("Subito.it: nessun annuncio leggibile nella risposta, il formato è probabilmente cambiato")
@@ -240,6 +240,13 @@ class SubitoSource(Source):
             state.anchor = None
         listings = [x for x in (to_listing(ad) for ad in ads) if x]
         return listings, requests
+
+    paged = True
+
+    async def page(self, term: str, number: int) -> tuple:
+        size = config.SUBITO_MAX_PAGE_SIZE
+        ads, _ = await self._list(term, size, (number - 1) * size)
+        return [x for x in map(to_listing, ads) if x], len(ads) >= size
 
     async def search_extra(self, term: str) -> list:
         ads, _ = await self._list(term, config.SUBITO_PAGE_SIZE)

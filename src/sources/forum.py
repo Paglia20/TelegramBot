@@ -241,6 +241,7 @@ class ForumSource(KeywordSource):
         self.date_is_activity = info["date_is_activity"]
         self.parse, self.base = PARSERS[info["engine"]]
         self.catchup_hours = config.FORUM_CATCHUP_HOURS
+        self.window: Optional[int] = None  # finestra scelta dall'utente, la imposta il monitor
         self.catchup_floor: Optional[float] = None  # lo imposta il monitor: da quando recuperare dopo uno stop
         self._highest: dict = {}
         self._new_since: dict = {}
@@ -264,6 +265,10 @@ class ForumSource(KeywordSource):
         result = await super().fetch([_Feed(f["url"]) for f in self.feeds])
         pages = await self._read_threads(result.listings)
         listings = [self._complete(x) for x in result.listings]
+        if self.window == 0 and self.date_is_activity:
+            # Senza limite di tempo passerebbero anche le discussioni non ancora aperte, senza prezzo né foto: si aspetta.
+            now = datetime.now(timezone.utc)
+            listings = [x for x in listings if x.date_known or not (self._interesting(x) and self._needs_page(x, now))]
         if config.FORUM_NOTIFY_REPLIES:
             listings += [u for t in self._threads.values() for u in t.updates]
         return FetchResult(listings=listings, requests=result.requests + pages)
@@ -325,6 +330,12 @@ class ForumSource(KeywordSource):
             return floor
         return max(floor, datetime.fromtimestamp(self.catchup_floor, timezone.utc))
 
+    def _topic_floor(self, now: datetime) -> datetime:
+        """Da quando interessano le discussioni. Le risposte seguono sempre _floor: quelle vecchie non fanno notizia."""
+        if self.window is None:
+            return self._floor(now)
+        return now - timedelta(seconds=self.window) if self.window else FirstSeenClock.OLD
+
     def _needs_page(self, item: Listing, now: datetime) -> bool:
         thread = self._threads.get(item.item_key)
         if (thread and thread.reserved) or self._failures.get(item.item_key, 0) >= 3:
@@ -332,7 +343,7 @@ class ForumSource(KeywordSource):
         activity = self._activity.get(item.item_key)
         if self.date_is_activity:
             # Il feed dice quando c'è stata l'ultima risposta: si apre solo se è cambiato qualcosa.
-            return bool(activity) and activity > (thread.checked_at if thread else self._floor(now))
+            return bool(activity) and activity > (thread.checked_at if thread else self._topic_floor(now))
         # Il feed non parla delle risposte: si apre se è nuova, poi si ripassa ogni tanto.
         if thread is None:
             return True
@@ -404,7 +415,7 @@ class ForumSource(KeywordSource):
         new = [p for p in posts if p.id != thread.first.id and p.date
                and (p.id > thread.last_post if thread.last_post else p.date > self._floor(started))]
         # Se la discussione stessa è appena nata basta l'annuncio: le prime risposte non fanno notizia.
-        if known is None and thread.first.date and thread.first.date > self._floor(started):
+        if known is None and thread.first.date and thread.first.date > self._topic_floor(started):
             new = []
         thread.updates = [self._update(item, thread, new)] if new else []
         thread.last_post = max([thread.last_post, *(p.id for p in posts)])

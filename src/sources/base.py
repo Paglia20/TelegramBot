@@ -25,6 +25,8 @@ class Source(ABC):
     country: paese, per la dashboard.
     timeout: tempo massimo per un fetch completo, in secondi.
     by_keyword: True se il sito fa una ricerca per parola, e quindi ha search_extra(term).
+    paged: True se si possono leggere le pagine vecchie, con page(term, number) -> (annunci, "ce ne sono altre").
+    dated: False se il sito non dice quando è uscito un annuncio. day_dates: True se dice solo il giorno.
     """
     id: str
     name: str
@@ -33,6 +35,9 @@ class Source(ABC):
     country: str = ""
     timeout: float = 50.0
     by_keyword: bool = False
+    paged: bool = False
+    dated: bool = True
+    day_dates: bool = False
 
     @abstractmethod
     def requests_per_cycle(self, keywords: list) -> int:

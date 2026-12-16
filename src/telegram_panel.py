@@ -14,7 +14,7 @@ from datetime import datetime
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 import config
-from monitor import group_name, source_group
+from monitor import WINDOW_HELP, WINDOW_WARNING, group_name, source_group, window_text
 from sources.ebay import get_rate_limits
 
 BTN = InlineKeyboardButton
@@ -255,7 +255,7 @@ def view_clear(ctx, last_step: bool = False):
     text = (f"<b>Clear Database</b>\n\nCancella lo storico: {count} annunci.\n\n"
             "<b>Restano</b>: parole, parole escluse, annunci salvati, persone, frequenze e priorità.\n"
             f"<b>Arrivano di nuovo</b> gli annunci recenti, anche se li hai già visti: quelli delle ultime "
-            f"{config.MAX_CATCHUP_HOURS} ore dai siti e degli ultimi {config.FORUM_CATCHUP_HOURS // 24} giorni dai forum.\n\nPrima faccio una copia di sicurezza sul computer del bot.")
+            f"{config.MAX_CATCHUP_HOURS} ore dai siti e degli ultimi {config.FORUM_CATCHUP_HOURS // 24} giorni dai forum, o il recupero che hai scelto per la fonte.\n\nPrima faccio una copia di sicurezza sul computer del bot.")
     return text, InlineKeyboardMarkup([[BTN("Continua", callback_data="cx:ok")], [BTN("Annulla", callback_data="x")]])
 
 
@@ -349,7 +349,8 @@ def view_ebay(ctx):
                  for g in gids])
     if "ebay" in active:
         lines += ["", f"Priorità: {active.index('ebay') + 1} di {len(active)}"]
-        kb.append([BTN("Priorità", callback_data="pm:ebay")])
+        lines.append(f"Recupero: {window_line(monitor, 'ebay')}")
+        kb.append([BTN("Priorità", callback_data="pm:ebay"), BTN("Recupero", callback_data="wi:ebay")])
     kb.append([BTN("Aggiorna", callback_data="ge"), _back_to_sources(monitor, "ebay")])
     return fit("\n".join(lines)), InlineKeyboardMarkup(kb)
 
@@ -372,6 +373,8 @@ def view_group(ctx, gid: str):
     active = monitor.enabled_units()
     if gid in active:
         lines.append(f"Priorità: {active.index(gid) + 1} di {len(active)}")
+    if gid in monitor.units():
+        lines.append(f"Recupero: {window_line(monitor, gid)}")
     kb = [[BTN("Controlla ora", callback_data=f"run:{gid}"),
            BTN("Spegni" if on else "Accendi", callback_data=f"{'off' if on else 'on'}:{gid}")]]
     row = [BTN("Frequenza", callback_data=f"f:{gid}")] if on else []
@@ -381,6 +384,8 @@ def view_group(ctx, gid: str):
         row.append(BTN("Singoli mercati", callback_data=f"mk:{gid}"))
     if row:
         kb.append(row)
+    if on and gid in monitor.units():
+        kb.append([BTN("Recupero", callback_data=f"wi:{gid}")])
     kb.append([BTN("Aggiorna", callback_data=f"g:{gid}"),
                BTN("Indietro", callback_data="ge") if is_ebay(monitor, gid) else _back_to_sources(monitor, gid)])
     return fit("\n".join(lines)), InlineKeyboardMarkup(kb)
@@ -414,6 +419,33 @@ def view_frequency(ctx, gid: str):
     kb += _pairs([choice(s, f"ogni {_fmt_seconds(s)}", s) for s in FREQUENCIES if s > fastest])
     kb.append([BTN("Altro valore", callback_data=f"fc:{gid}"), BTN("Indietro", callback_data=f"g:{gid}")])
     return text, InlineKeyboardMarkup(kb)
+
+
+def window_line(monitor, unit: str) -> str:
+    seconds = monitor.store.windows.get(unit)
+    if seconds is None:
+        return f"{window_text(monitor.default_window(unit))} (predefinito)"
+    return window_text(seconds)
+
+
+def view_window(ctx, unit: str):
+    monitor = _monitor(ctx)
+    chosen = monitor.store.windows.get(unit)
+    limits = monitor.window_limits(unit)
+    text = (f"<b>Recupero di {html.escape(unit_name(unit))}</b>\n\nAdesso: {window_line(monitor, unit)}\n\n"
+            f"{html.escape(WINDOW_HELP)}\n\n" + (f"{html.escape(limits)}\n\n" if limits else "")
+            + f"\u26A0 <b>Attenzione.</b> {html.escape(WINDOW_WARNING)}")
+    kb = _pairs([BTN(("\u2705 " if s == chosen else "") + window_text(s),
+                     callback_data=f"{'ws' if 0 < s <= config.WINDOW_SAFE_SECONDS else 'wc'}:{s}:{unit}") for s in config.WINDOWS])
+    kb.append([BTN(("\u2705 " if chosen is None else "") + "Predefinito", callback_data=f"ws:d:{unit}"),
+               BTN("Indietro", callback_data="ge" if unit == "ebay" else f"g:{unit}")])
+    return fit(text), InlineKeyboardMarkup(kb)
+
+
+def view_window_confirm(ctx, seconds: int, unit: str):
+    text = (f"<b>{html.escape(unit_name(unit))}: recupero {window_text(seconds)}?</b>\n\n{html.escape(WINDOW_WARNING)}")
+    return text, InlineKeyboardMarkup([[BTN("Sì, è una prova", callback_data=f"ws:{seconds}:{unit}")],
+                                       [BTN("No, torna indietro", callback_data=f"wi:{unit}")]])
 
 
 def view_timer(ctx, page: int = 0):

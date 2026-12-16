@@ -407,6 +407,17 @@ class Dashboard:
             self.monitor.set_group_enabled(group, bool(data["enabled"]))
         return JSONResponse({"ok": True})
 
+    async def _window(self, request: Request) -> Response:
+        """Finestra di recupero di una fonte: {"seconds": uno dei valori di config.WINDOWS, oppure null = predefinita}."""
+        data, unit = await self._json(request), request.path_params["unit"]
+        seconds = data.get("seconds", -1)
+        if unit not in self.monitor.units():
+            raise ApiError(404, "fonte non trovata")
+        if seconds is not None and (isinstance(seconds, bool) or seconds not in config.WINDOWS):
+            raise ApiError(400, "finestra non valida")
+        self.monitor.set_window(unit, seconds)
+        return JSONResponse({"ok": True})
+
     async def _run_group(self, request: Request) -> Response:
         await self._json(request)
         self.monitor.trigger(self._group_id(request))
